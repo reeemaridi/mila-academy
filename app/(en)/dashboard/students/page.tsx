@@ -208,7 +208,7 @@ const EMPTY_FORM = {
   team_id: '', academy: 'MFA' as 'MFA' | 'MBA',
   parent_name: '', parent_phone: '', parent_whatsapp: '', emergency_contact: '',
   blood_type: '', allergies: '', injuries: '', doctor_contact: '', insured: 'no',
-  payment_status: 'paid' as 'paid' | 'unpaid' | 'partial', payment_amount: '150',
+  payment_status: 'unpaid' as 'paid' | 'unpaid' | 'partial', payment_amount: '',
   notes: '',
   create_login: false, login_email: '', login_role: 'parent' as 'parent' | 'student',
 }
@@ -444,12 +444,12 @@ function AddStudentModal({
 
             {section === 'basic' && <>
               <Field label="Full Name *"      value={form.name}         onChange={set('name')}         />
-              <Field label="Date of Birth *"  value={form.dob}          onChange={set('dob')}  type="date" />
+              <Field label="Date of Birth"  value={form.dob}          onChange={set('dob')}  type="date" />
               <Field label="Nationality"      value={form.nationality}  onChange={set('nationality')}  />
-              <Field label="Position *"       value={form.position}     onChange={set('position')}     />
+              <Field label="Position"         value={form.position}     onChange={set('position')}     />
               <Field label="Jersey Number"    value={form.jersey_number}onChange={set('jersey_number')}type="number" />
               <SelectField
-                label="Team *"
+                label="Team"
                 value={form.team_id}
                 onChange={v => {
                   const acad = teams.find(t => t.id === v)?.academy ?? 'MFA'
@@ -460,7 +460,7 @@ function AddStudentModal({
             </>}
 
             {section === 'parent' && <>
-              <Field label="Parent / Guardian Name *" value={form.parent_name}       onChange={set('parent_name')}       />
+              <Field label="Parent / Guardian Name" value={form.parent_name}       onChange={set('parent_name')}       />
               <Field label="Phone"                    value={form.parent_phone}      onChange={set('parent_phone')}  type="tel" />
               <Field label="WhatsApp (e.g. 96170...)" value={form.parent_whatsapp}  onChange={set('parent_whatsapp')}   />
               <Field label="Emergency Contact"        value={form.emergency_contact} onChange={set('emergency_contact')} />
