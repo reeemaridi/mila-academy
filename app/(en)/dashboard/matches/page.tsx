@@ -12,6 +12,7 @@ import { useRoster } from '../hooks/useRoster'
 import { useSelectedAcademy, useSession } from '@/lib/use-session'
 import { fetchMatches, createMatch, saveMatch, deleteMatch, type MatchRecord, type Scorer } from './data'
 import { useModal, modalOverlayProps } from '../hooks/useModal'
+import { todayInLebanon } from '@/lib/local-date'
 
 type FormationKey = '4-3-3' | '4-4-2'
 interface FSlot { label: string; x: number; y: number }
@@ -37,7 +38,7 @@ const FORMATIONS: Record<FormationKey, FSlot[]> = {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 function initials(n: string) { return n.split(' ').map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2) }
-function isoToday() { return new Date().toISOString().split('T')[0] }
+function isoToday() { return todayInLebanon() }
 function daysUntil(dateStr: string) {
   const d = Math.ceil((new Date(dateStr).getTime() - Date.now()) / 86400000)
   return d

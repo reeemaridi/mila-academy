@@ -9,6 +9,7 @@ import { toast } from '../components/toast'
 import { useModal, modalOverlayProps } from '../hooks/useModal'
 import { getCurrentUser, hasAccess } from '@/lib/auth'
 import { useRequireAccess } from '../hooks/useRequireAccess'
+import { todayInLebanon } from '@/lib/local-date'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ function overall(s: SliderState) {
 function RateSessionModal({
   students, onSave, onClose,
 }: { students: StudentRow[]; onSave: () => void; onClose: () => void }) {
-  const [date,    setDate]    = useState(new Date().toISOString().split('T')[0])
+  const [date,    setDate]    = useState(() => todayInLebanon())
   const [ratings, setRatings] = useState<Record<string, SliderState>>(
     () => Object.fromEntries(students.map(s => [s.id, { ...DEFAULT_SLIDERS }]))
   )
