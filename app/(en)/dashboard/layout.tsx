@@ -8,7 +8,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import Image from 'next/image'
 import Link from 'next/link'
 import {
-  IconHome, IconUsers, IconCalendarCheck, IconTrophy, IconClipboardList,
+  IconHome, IconUsers, IconCalendarCheck, IconCalendarEvent, IconTrophy, IconClipboardList,
   IconCash, IconStar, IconChartBar, IconLogout,
   IconSearch, IconX, IconBuildingArch, IconMenu2, IconSun, IconMoon,
   IconListDetails, IconQuote, IconPhoto, IconWorld, IconInbox, IconUserShield, IconUserCircle,
@@ -48,6 +48,7 @@ type NavItem = { label: string; href: string; Icon: typeof IconHome; section?: s
 
 const MAIN_NAV: NavItem[] = [
   { label: 'Dashboard',    href: '/dashboard',                  Icon: IconHome          },
+  { label: 'Schedule',     href: '/dashboard/schedule',         Icon: IconCalendarEvent },
   { label: 'Students',     href: '/dashboard/students',         Icon: IconUsers         },
   { label: 'Attendance',   href: '/dashboard/attendance',       Icon: IconCalendarCheck },
   { label: 'Matches',      href: '/dashboard/matches',          Icon: IconTrophy        },
@@ -75,6 +76,7 @@ function navItemsFor(user: SessionUser): NavItem[] {
   if (user.role === 'coach') return [...MAIN_NAV.filter(n => n.label !== 'Payments' || user.canViewPayments), ACCOUNT_NAV]
   return [
     { label: 'My Profile', href: `/dashboard/students/${user.studentId ?? ''}`, Icon: IconBuildingArch },
+    { label: 'Schedule',   href: '/dashboard/schedule', Icon: IconCalendarEvent },
     { label: 'Matches',    href: '/dashboard/matches', Icon: IconTrophy },
     ACCOUNT_NAV,
   ]

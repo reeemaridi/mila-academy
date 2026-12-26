@@ -4,7 +4,7 @@ import { SESSION_COOKIE, verifySession } from '@/lib/session-token'
 
 const PUBLIC_PATHS = ['/dashboard/login', '/dashboard/forgot-password', '/dashboard/reset-password']
 // API routes that need a signed-in session before they are even reached.
-const PROTECTED_API = ['/api/admin', '/api/documents', '/api/attendance', '/api/ratings', '/api/matches']
+const PROTECTED_API = ['/api/admin', '/api/documents', '/api/attendance', '/api/ratings', '/api/matches', '/api/training']
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 

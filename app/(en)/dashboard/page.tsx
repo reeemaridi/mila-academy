@@ -9,6 +9,7 @@ import type { StudentRow } from './students/data'
 import { fetchSessions, type SessionRecord } from './attendance/data'
 import { currentBillingMonth, monthLabel, fetchMonthPayments, studentMonth, monthTotals, type LedgerRow } from './payments/billing'
 import { fetchMatches, type MatchRecord } from './matches/data'
+import TrainingToday from './schedule/TrainingToday'
 import {
   IconUsers,
   IconClipboardList,
@@ -367,6 +368,9 @@ export default function DashboardHome() {
           </Card>
         ))}
       </div>
+
+      {/* ── Who is training now ─────────────────────────────────────────────── */}
+      <TrainingToday academy={selectedAcademy} />
 
       {/* ── Main two-column content ──────────────────────────────────────────── */}
       <div className="dash-cols">

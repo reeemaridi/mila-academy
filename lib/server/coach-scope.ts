@@ -16,7 +16,7 @@ import type { ApiSession } from '@/lib/api-auth'
 const NO_TEAM = '00000000-0000-0000-0000-000000000000'
 
 const TTL_MS = 10_000
-const cache = new Map<string, { ids: string[]; at: number }>()
+const cache = new Map<string, { ids: string[]; profileId: string | null; at: number }>()
 
 /** Forget cached team lists (called when a coach profile changes). */
 export function clearCoachScopeCache(): void {
@@ -25,14 +25,23 @@ export function clearCoachScopeCache(): void {
 
 /** The team ids a coach is limited to. Never empty: no teams gives a list that matches nothing. */
 export async function coachTeamIds(session: ApiSession): Promise<string[]> {
+  return (await coachProfile(session)).ids
+}
+
+/** The id of the coach's own profile (the `coaches` row), or null if none matches. */
+export async function coachProfileId(session: ApiSession): Promise<string | null> {
+  return (await coachProfile(session)).profileId
+}
+
+async function coachProfile(session: ApiSession): Promise<{ ids: string[]; profileId: string | null }> {
   const email = session.user.email.trim().toLowerCase()
   const hit = cache.get(email)
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.ids
+  if (hit && Date.now() - hit.at < TTL_MS) return hit
 
   const escape = (v: string) => v.replace(/[\\%_]/g, c => `\\${c}`)
   const lookup = (column: 'email' | 'name', value: string) => getSupabaseAdmin()
     .from('coaches')
-    .select('team_ids, archived_at')
+    .select('id, team_ids, archived_at')
     .ilike(column, escape(value))
     .order('archived_at', { ascending: false, nullsFirst: true })
     .limit(1)
@@ -46,7 +55,7 @@ export async function coachTeamIds(session: ApiSession): Promise<string[]> {
   const name = session.user.name?.trim()
   if (!data && name) {
     const { data: byName } = await getSupabaseAdmin().from('coaches')
-      .select('team_ids, archived_at').ilike('name', escape(name)).is('archived_at', null).limit(2)
+      .select('id, team_ids, archived_at').ilike('name', escape(name)).is('archived_at', null).limit(2)
     if (byName?.length === 1) data = byName[0]
   }
   let ids: string[]
@@ -54,9 +63,10 @@ export async function coachTeamIds(session: ApiSession): Promise<string[]> {
   else ids = session.teamId ? [session.teamId] : []
   if (ids.length === 0) ids = [NO_TEAM]
 
-  cache.set(email, { ids, at: Date.now() })
+  const result = { ids, profileId: data && !data.archived_at ? (data.id as string) : null }
+  cache.set(email, { ...result, at: Date.now() })
   if (cache.size > 200) cache.clear()
-  return ids
+  return result
 }
 
 /** Whether a coach may see a student with this team. */
