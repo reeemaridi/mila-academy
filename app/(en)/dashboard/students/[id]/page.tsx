@@ -8,9 +8,11 @@ import {
   IconCheck, IconActivity, IconCreditCard, IconNotes, IconMedicalCross, IconFolder,
 } from '@tabler/icons-react'
 import {
-  generateAttendance, generateRatings, generatePayments,
-  type StudentRow, type RatingEntry, type PaymentEntry,
+  generatePayments,
+  type StudentRow, type RatingEntry, type PaymentEntry, type AttendanceEntry,
 } from '../data'
+import { fetchRatings, saveRatings } from '../../ratings/data'
+import { fetchAttendance } from '../../attendance/data'
 import { useSession } from '@/lib/use-session'
 import { fetchStudent, fetchTeams, updateStudent, type TeamRow } from '../api'
 import { toast } from '../../components/toast'
@@ -145,23 +147,21 @@ function AddRatingModal({
 
   const set = (k: keyof typeof scores) => (v: number) => setScores(p => ({ ...p, [k]: v }))
 
-  function handleSubmit(e: React.FormEvent) {
+  const [saving, setSaving] = useState(false)
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const entry: RatingEntry = {
-      id: `r-${Date.now()}`,
-      date: new Date().toISOString().split('T')[0],
-      coach: 'Coach (current)',
-      ...scores,
-      overall,
-      notes,
-    }
+    if (saving) return
+    setSaving(true)
+    const date = new Date().toISOString().split('T')[0]
     try {
-      const key  = `mila_ratings_${studentId}`
-      const existing = JSON.parse(localStorage.getItem(key) ?? '[]') as RatingEntry[]
-      localStorage.setItem(key, JSON.stringify([entry, ...existing]))
-    } catch {}
-    onAdd(entry)
-    onClose()
+      await saveRatings(date, [{ student_id: studentId, ...scores, notes: notes.trim() }])
+      onAdd({ id: `new-${Date.now()}`, date, coach: 'You', ...scores, overall, notes: notes.trim() })
+      toast('Rating saved', 'success')
+      onClose()
+    } catch (err) {
+      toast(`Could not save the rating: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+      setSaving(false)
+    }
   }
 
   useModal(onClose)
@@ -215,11 +215,11 @@ function AddRatingModal({
               resize: 'none', fontFamily: 'inherit', marginBottom: 20,
             }}
           />
-          <button type="submit" style={{
+          <button type="submit" disabled={saving} style={{
             width: '100%', height: 46, borderRadius: 8, border: 'none',
-            backgroundColor: '#f5c518', color: '#000', fontSize: 14, fontWeight: 700, cursor: 'pointer',
+            backgroundColor: '#f5c518', color: '#000', fontSize: 14, fontWeight: 700, cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.7 : 1,
           }}>
-            Save Rating
+            {saving ? 'Saving…' : 'Save Rating'}
           </button>
         </form>
       </div>
@@ -230,14 +230,27 @@ function AddRatingModal({
 // ── Tab bodies ─────────────────────────────────────────────────────────────────
 
 function OverviewTab({ student, teamDisplayName }: { student: StudentRow; teamDisplayName: string }) {
-  const key = `mila_notes_${student.id}`
-  const [notes, setNotes] = useState(() => student.notes || localStorage.getItem(key) || '')
+  // Coach notes are saved on the student record, so every admin and coach sees
+  // them. They used to be kept only in the browser they were typed in.
+  // Parents and students never see this card (the server doesn't send them the notes).
+  const { user: me } = useSession()
+  const canNote = me?.role === 'admin' || me?.role === 'coach'
+  const [notes, setNotes] = useState(() => student.notes || '')
   const [saved, setSaved]  = useState(false)
+  const [savingNotes, setSavingNotes] = useState(false)
 
-  function saveNotes() {
-    localStorage.setItem(key, notes)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+  async function saveNotes() {
+    if (savingNotes) return
+    setSavingNotes(true)
+    try {
+      await updateStudent(student.id, { notes })
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } catch (err) {
+      toast(`Could not save the notes: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+    } finally {
+      setSavingNotes(false)
+    }
   }
 
   // A student saved without a date of birth used to render as 1 January 1970.
@@ -303,8 +316,8 @@ function OverviewTab({ student, teamDisplayName }: { student: StudentRow; teamDi
         </Card>
       </div>
 
-      {/* Notes — full width */}
-      <div style={{ gridColumn: '1 / -1' }}>
+      {/* Notes — full width, staff only */}
+      {canNote && <div style={{ gridColumn: '1 / -1' }}>
         <Card style={{ padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
             <p style={{ color: '#f5c518', fontSize: 11, fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase', margin: 0 }}>
@@ -319,7 +332,7 @@ function OverviewTab({ student, teamDisplayName }: { student: StudentRow; teamDi
               transition: 'all 0.2s ease',
             }}>
               {saved ? <IconCheck size={14} /> : <IconEdit size={14} />}
-              {saved ? 'Saved!' : 'Save'}
+              {saved ? 'Saved!' : savingNotes ? 'Saving…' : 'Save'}
             </button>
           </div>
           <textarea
@@ -335,7 +348,7 @@ function OverviewTab({ student, teamDisplayName }: { student: StudentRow; teamDi
             }}
           />
         </Card>
-      </div>
+      </div>}
 
       {/* Awards — full width */}
       {student.awards.length > 0 && (
@@ -391,15 +404,15 @@ function MedicalTab({ student, role }: { student: StudentRow; role: string }) {
 function RatingsTab({ student }: { student: StudentRow }) {
   const { user: me } = useSession()
   const canRate = me?.role === 'admin' || me?.role === 'coach'
-  const baseKey = `mila_ratings_${student.id}`
-  const [ratings, setRatings] = useState<RatingEntry[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(baseKey) ?? '[]') as RatingEntry[]
-      return [...saved, ...generateRatings(student.id, student.overall_rating)]
-    } catch {
-      return generateRatings(student.id, student.overall_rating)
-    }
-  })
+  // From the database, newest first.
+  const [ratings, setRatings] = useState<RatingEntry[]>([])
+  useEffect(() => {
+    let cancelled = false
+    fetchRatings(student.id)
+      .then(list => { if (!cancelled) setRatings(list) })
+      .catch(() => { if (!cancelled) setRatings([]) })
+    return () => { cancelled = true }
+  }, [student.id])
   const [showModal, setShowModal] = useState(false)
 
   const avgScore = (field: keyof Pick<RatingEntry, 'technique' | 'fitness' | 'attitude' | 'teamwork'>) =>
@@ -480,7 +493,16 @@ function RatingsTab({ student }: { student: StudentRow }) {
 }
 
 function AttendanceTab({ student }: { student: StudentRow }) {
-  const sessions = generateAttendance(student.id, student.attendance_rate)
+  // From the database (the Attendance screen saves there), oldest first.
+  const [loaded, setLoaded] = useState<{ id: string; list: AttendanceEntry[] } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetchAttendance({ studentId: student.id })
+      .then(rows => { if (!cancelled) setLoaded({ id: student.id, list: rows.map(r => ({ date: r.session_date, status: r.status })).reverse() }) })
+      .catch(() => { if (!cancelled) setLoaded({ id: student.id, list: [] }) })
+    return () => { cancelled = true }
+  }, [student.id])
+  const sessions = loaded?.id === student.id ? loaded.list : []
   const present  = sessions.filter(s => s.status === 'present').length
   const late     = sessions.filter(s => s.status === 'late').length
   const absent   = sessions.filter(s => s.status === 'absent').length

@@ -388,6 +388,60 @@ on conflict (id) do nothing;
 alter table enrollment_inquiries add column if not exists handled boolean not null default false;
 
 
+-- ████ extra ─ migration_attendance.sql ████████████████████████████████████
+
+-- Attendance moves from each browser's localStorage into the database, so a
+-- session a coach records is visible to the administrator (and on every other
+-- device). Run once in the Supabase SQL Editor. Safe to run more than once.
+--
+-- attendance_records already exists (schema_dashboard.sql); this adds who
+-- recorded each row and when, and makes one student have at most one status
+-- per day.
+alter table attendance_records add column if not exists recorded_by text not null default '';
+alter table attendance_records add column if not exists recorded_at timestamptz not null default now();
+
+-- If the same student was somehow recorded twice on one day, keep the latest.
+delete from attendance_records a
+using attendance_records b
+where a.student_id = b.student_id
+  and a.session_date = b.session_date
+  and a.recorded_at < b.recorded_at;
+
+create unique index if not exists attendance_student_day_key on attendance_records (student_id, session_date);
+create index if not exists idx_attendance_session_date on attendance_records (session_date);
+create index if not exists idx_attendance_team_id on attendance_records (team_id);
+
+
+-- ████ extra ─ migration_ratings_matches.sql ██████████████████████████████
+
+-- Ratings and matches move from each browser's localStorage into the
+-- database, so what a coach records is visible to the administrator (and on
+-- every other device). Run once in the Supabase SQL Editor. Safe to run more
+-- than once.
+--
+-- Both tables already exist (schema_dashboard.sql); this adds the columns the
+-- dashboard screens use.
+
+-- ── Ratings ──────────────────────────────────────────────────────────────────
+alter table ratings add column if not exists recorded_by text not null default '';
+alter table ratings add column if not exists created_at  timestamptz not null default now();
+create index if not exists idx_ratings_session_date on ratings (session_date);
+
+-- ── Matches ──────────────────────────────────────────────────────────────────
+alter table matches add column if not exists kickoff_time     text    not null default '';
+alter table matches add column if not exists home_away        text    not null default 'home';
+alter table matches add column if not exists score_us         int     not null default 0;
+alter table matches add column if not exists score_them       int     not null default 0;
+alter table matches add column if not exists opp_goal_minutes jsonb   not null default '[]';
+alter table matches add column if not exists live_started_at  timestamptz;
+alter table matches add column if not exists created_by       text    not null default '';
+alter table matches add column if not exists created_at       timestamptz not null default now();
+do $$ begin
+  alter table matches add constraint matches_home_away_check check (home_away in ('home', 'away'));
+exception when duplicate_object then null; end $$;
+create index if not exists idx_matches_date on matches (date);
+
+
 -- ████ done ██████████████████████████████████████████████████████████████████
 -- Next: create the first admin from a terminal in the project root:
 --   npm run create-admin -- you@example.com "Your Name" <password>

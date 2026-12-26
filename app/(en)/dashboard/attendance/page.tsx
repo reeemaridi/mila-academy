@@ -11,7 +11,7 @@ import { useRoster } from '../hooks/useRoster'
 import { hasAccess } from '@/lib/auth'
 import { useSession, useSelectedAcademy, useHydrated } from '@/lib/use-session'
 import { useRequireAccess } from '../hooks/useRequireAccess'
-import { DUMMY_SESSIONS, type Status, type SessionRecord } from './data'
+import { fetchSessions, saveSession, type Status, type SessionRecord } from './data'
 
 // ── Status config ─────────────────────────────────────────────────────────────
 
@@ -167,13 +167,21 @@ export default function AttendancePage() {
   }
 
   // ── History state ────────────────────────────────────────────────────────
-  const [savedSessions, setSavedSessions] = useState<SessionRecord[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('mila_attendance_sessions') ?? '[]') as SessionRecord[]
-    } catch {
-      return []
-    }
-  })
+  // Loaded from the database, so every account sees the same sessions.
+  const [allSessions, setAllSessions] = useState<SessionRecord[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(true)
+  const [sessionsError, setSessionsError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    fetchSessions(teamName)
+      .then(list => { if (!cancelled) { setAllSessions(list); setSessionsError('') } })
+      .catch(err => { if (!cancelled) setSessionsError(err instanceof Error ? err.message : 'Could not load attendance') })
+      .finally(() => { if (!cancelled) setSessionsLoading(false) })
+    return () => { cancelled = true }
+  // rosterVersion: re-label sessions once the team names arrive.
+  }, [reloadKey, rosterVersion])
   const [expandedId,    setExpandedId]    = useState<string | null>(null)
   const [histTeam,      setHistTeam]      = useState('All')
   const [histFrom,      setHistFrom]      = useState('')
@@ -191,12 +199,6 @@ export default function AttendancePage() {
     () => allStudents.filter(s => s.team_id === teamId),
     [allStudents, teamId]
   )
-
-  const allSessions = useMemo<SessionRecord[]>(() => {
-    const ids = new Set(savedSessions.map(s => s.id))
-    return [...savedSessions, ...DUMMY_SESSIONS.filter(d => !ids.has(d.id))]
-      .sort((a, b) => b.date.localeCompare(a.date))
-  }, [savedSessions])
 
   function notify(message: string, kind: 'success' | 'error' | 'info' = 'success') {
     setToastKind(kind)
@@ -297,25 +299,33 @@ export default function AttendancePage() {
   }), [allSessions, selectedAcademy, histTeam, histFrom, histTo])
 
   // ── Save attendance ───────────────────────────────────────────────────────
-  function saveAttendance() {
-    if (!teamId || !date) return
-    const newSession: SessionRecord = {
-      id: `sess-${date}-${teamId}`,
-      date,
-      team_id:      teamId,
-      team_name:    teamName(teamId),
-      coach:        coachName,
-      records:      { ...statusMap },
-      student_names: Object.fromEntries(teamStudents.map(s => [s.id, s.name])),
-      saved_at:     new Date().toISOString(),
-    }
-    const next = [newSession, ...savedSessions.filter(s => !(s.date === date && s.team_id === teamId))]
+  async function saveAttendance() {
+    if (!teamId || !date || saving) return
+    // Only students currently on the team; a student with no status picked yet counts as present.
+    const records: Record<string, Status> = Object.fromEntries(teamStudents.map(s => [s.id, statusMap[s.id] ?? 'present']))
+    if (Object.keys(records).length === 0) { notify('This team has no students yet.', 'error'); return }
+    setSaving(true)
     try {
-      localStorage.setItem('mila_attendance_sessions', JSON.stringify(next))
-      setSavedSessions(next)
+      await saveSession(teamId, date, records)
+      const newSession: SessionRecord = {
+        id: `${date}__${teamId}`,
+        date,
+        team_id:      teamId,
+        team_name:    teamName(teamId),
+        coach:        coachName,
+        records,
+        student_names: Object.fromEntries(teamStudents.map(s => [s.id, s.name])),
+        saved_at:     new Date().toISOString(),
+      }
+      setAllSessions(list => [newSession, ...list.filter(s => !(s.date === date && s.team_id === teamId))]
+        .sort((a, b) => b.date.localeCompare(a.date)))
+      setStatusMap(records)
       notify(`Attendance saved for ${teamName(teamId)} — ${date}`, 'success')
-    } catch {
-      notify('Failed to save — your browser storage may be full or unavailable. Try again.', 'error')
+      setReloadKey(k => k + 1)
+    } catch (err) {
+      notify(`Could not save attendance: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -464,15 +474,16 @@ export default function AttendancePage() {
               </div>
               <button
                 onClick={saveAttendance}
+                disabled={saving}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 8,
                   backgroundColor: '#16a34a', color: '#fff',
                   border: 'none', borderRadius: 10, padding: '11px 24px',
-                  fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                  fontSize: 14, fontWeight: 700, cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.7 : 1,
                 }}
               >
                 <IconCheck size={16} stroke={2.5} />
-                Save Attendance
+                {saving ? 'Saving…' : 'Save Attendance'}
               </button>
             </div>
           </>
@@ -589,7 +600,11 @@ export default function AttendancePage() {
           </div>
         </div>
 
-        {filteredHistory.length === 0 ? (
+        {sessionsError ? (
+          <p style={{ color: '#ef4444', fontSize: 14, textAlign: 'center', padding: '32px 0' }}>Could not load attendance: {sessionsError}</p>
+        ) : sessionsLoading ? (
+          <p style={{ color: 'var(--text-muted)', fontSize: 14, textAlign: 'center', padding: '32px 0' }}>Loading attendance…</p>
+        ) : filteredHistory.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', fontSize: 14, textAlign: 'center', padding: '32px 0' }}>No sessions match your filters.</p>
         ) : (
           <div style={{ overflowX: 'auto' }}>

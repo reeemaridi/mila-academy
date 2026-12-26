@@ -5,10 +5,11 @@ import {
   IconMapPin, IconCalendar, IconClock, IconPlus,
   IconTrophy, IconChevronDown, IconChevronUp, IconUsers, IconX,
 } from '@tabler/icons-react'
-import { TEAMS, loadAllStudents, type StudentRow } from '../students/data'
+import { TEAMS, loadAllStudents, teamName, type StudentRow } from '../students/data'
+import { toast } from '../components/toast'
 import { useRoster } from '../hooks/useRoster'
 import { useSelectedAcademy, useSession } from '@/lib/use-session'
-import { DUMMY_MATCHES, type MatchRecord, type Scorer } from './data'
+import { fetchMatches, createMatch, saveMatch, deleteMatch, type MatchRecord, type Scorer } from './data'
 import { useModal, modalOverlayProps } from '../hooks/useModal'
 
 type FormationKey = '4-3-3' | '4-4-2'
@@ -118,25 +119,28 @@ const selStyle: React.CSSProperties = {
 
 // ── Schedule Match Modal ───────────────────────────────────────────────────────
 
-function ScheduleMatchModal({ onSave, onClose }: { onSave: (m: MatchRecord) => void; onClose: () => void }) {
+type NewMatch = Pick<MatchRecord, 'team_id' | 'opponent' | 'date' | 'time' | 'location' | 'home_away'>
+
+function ScheduleMatchModal({ onSave, onClose }: { onSave: (m: NewMatch) => Promise<boolean>; onClose: () => void }) {
+  // The default team used to be the demo id 'mfa-u17', which no real team has,
+  // so saving without touching the team picker crashed the page.
   const [form, setForm] = useState({
     opponent: '', date: isoToday(), time: '15:00',
-    location: '', team_id: 'mfa-u17', home_away: 'home' as 'home' | 'away',
+    location: '', team_id: TEAMS[0]?.id ?? '', home_away: 'home' as 'home' | 'away',
   })
+  const [saving, setSaving] = useState(false)
   const set = (k: string, v: string) => setForm(p => ({ ...p, [k]: v }))
 
-  function save() {
-    if (!form.opponent.trim() || !form.date || !form.location.trim()) return
-    const team = TEAMS.find(t => t.id === form.team_id)!
-    const m: MatchRecord = {
-      id: `m-${Date.now()}`, team_id: form.team_id, team_name: team.name,
-      opponent: form.opponent.trim(), date: form.date, time: form.time,
+  async function save() {
+    if (saving) return
+    if (!form.team_id || !TEAMS.some(t => t.id === form.team_id)) { toast('Pick a team', 'error'); return }
+    if (!form.opponent.trim() || !form.date || !form.location.trim()) { toast('Fill in the opponent, date and location', 'error'); return }
+    setSaving(true)
+    const ok = await onSave({
+      team_id: form.team_id, opponent: form.opponent.trim(), date: form.date, time: form.time,
       location: form.location.trim(), home_away: form.home_away,
-      status: 'upcoming', score_us: 0, score_them: 0,
-      lineup: [], scorers: [], opp_goal_minutes: [], coach_notes: '',
-      live_started_at: '', created_at: isoToday(),
-    }
-    onSave(m)
+    })
+    if (!ok) setSaving(false)
   }
 
   return (
@@ -873,18 +877,19 @@ export default function MatchesPage() {
   const selectedAcademy = useSelectedAcademy()
 
   const [tab, setTab] = useState<'upcoming' | 'results'>('upcoming')
-  const [matches, setMatches] = useState<MatchRecord[]>(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem('mila_matches') ?? '[]') as MatchRecord[]
-      // Merge stored with dummy (stored takes precedence by id)
-      const storedIds = new Set(stored.map(m => m.id))
-      return [...stored, ...DUMMY_MATCHES.filter(m => !storedIds.has(m.id))]
-        .sort((a, b) => b.date.localeCompare(a.date))
-    } catch {
-      return DUMMY_MATCHES
-    }
-  })
+  // From the database, so every account sees the same matches.
+  const [matches, setMatches] = useState<MatchRecord[]>([])
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
   const rosterVersion = useRoster()
+  useEffect(() => {
+    let cancelled = false
+    fetchMatches(teamName)
+      .then(list => { if (!cancelled) { setMatches(list); setLoadError('') } })
+      .catch(err => { if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Could not load matches') })
+    return () => { cancelled = true }
+  // rosterVersion: re-label matches once the team names arrive.
+  }, [reloadKey, rosterVersion])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const students = useMemo<StudentRow[]>(() => loadAllStudents(), [rosterVersion])
 
@@ -895,13 +900,16 @@ export default function MatchesPage() {
   const [goalElapsed,     setGoalElapsed]     = useState(0)
   const [endMatch,        setEndMatch]        = useState<MatchRecord | null>(null)
 
-  function persist(next: MatchRecord[]) {
-    setMatches(next)
-    try { localStorage.setItem('mila_matches', JSON.stringify(next)) } catch {}
-  }
-
+  // The screen updates at once (a goal shows straight away) and the change is
+  // saved in the background; if saving fails, the saved state is reloaded.
   function updateMatch(updated: MatchRecord) {
-    persist(matches.map(m => m.id === updated.id ? updated : m))
+    const prev = matches.find(m => m.id === updated.id)
+    setMatches(list => list.map(m => m.id === updated.id ? updated : m))
+    if (!prev) return
+    saveMatch(prev, updated, teamName).catch(err => {
+      toast(`Could not save the match: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+      setReloadKey(k => k + 1)
+    })
   }
 
   // ── Derived ─────────────────────────────────────────────────────────────────
@@ -915,18 +923,32 @@ export default function MatchesPage() {
   const results    = useMemo(() => academyMatches.filter(m => m.status === 'completed').sort((a, b) => b.date.localeCompare(a.date)), [academyMatches])
 
   // ── Handlers ─────────────────────────────────────────────────────────────────
-  // Matches are kept in this browser for now, so deleting one removes it from the
-  // saved list (the only copy). Admins and coaches only.
+  // Deleting removes the match for everyone. Admins and coaches only.
   const { user: me } = useSession()
+  // Admins and coaches schedule, score and delete matches; parents and students only view.
   const canDelete = me?.role === 'admin' || me?.role === 'coach'
-  function removeMatch(m: MatchRecord) {
+  async function removeMatch(m: MatchRecord) {
     if (!window.confirm(`Delete the match against ${m.opponent} (${m.date})? This cannot be undone.`)) return
-    persist(matches.filter(x => x.id !== m.id))
+    try {
+      await deleteMatch(m.id)
+      setMatches(list => list.filter(x => x.id !== m.id))
+      toast('Match deleted', 'success')
+    } catch (err) {
+      toast(`Could not delete the match: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+    }
   }
 
-  function addMatch(m: MatchRecord) {
-    persist([m, ...matches])
-    setShowSchedule(false)
+  async function addMatch(m: NewMatch): Promise<boolean> {
+    try {
+      const created = await createMatch(m, teamName)
+      setMatches(list => [created, ...list])
+      setShowSchedule(false)
+      toast('Match scheduled', 'success')
+      return true
+    } catch (err) {
+      toast(`Could not schedule the match: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+      return false
+    }
   }
 
   function saveLineup(lineup: string[]) {
@@ -1010,15 +1032,16 @@ export default function MatchesPage() {
         <div>
           <h1 style={{ color: 'var(--text-primary)', fontSize: 24, fontWeight: 700, margin: '0 0 4px' }}>Matches</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>Schedule, track, and review match performances.</p>
+          {loadError && <p style={{ color: '#ef4444', fontSize: 13, margin: '6px 0 0' }}>Could not load matches: {loadError}</p>}
         </div>
-        <button onClick={() => setShowSchedule(true)} style={{
+        {canDelete && <button onClick={() => setShowSchedule(true)} style={{
           display: 'flex', alignItems: 'center', gap: 8,
           backgroundColor: '#16a34a', color: '#fff',
           border: 'none', borderRadius: 10, padding: '11px 20px',
           fontSize: 13, fontWeight: 700, cursor: 'pointer',
         }}>
           <IconPlus size={16} stroke={2.5} /> Schedule Match
-        </button>
+        </button>}
       </div>
 
       {/* Tabs */}
@@ -1053,12 +1076,12 @@ export default function MatchesPage() {
             <Card style={{ padding: 48, textAlign: 'center' }}>
               <IconCalendar size={40} style={{ color: 'var(--border)', marginBottom: 12 }} />
               <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>No upcoming matches scheduled.</p>
-              <button onClick={() => setShowSchedule(true)} style={{
+              {canDelete && <button onClick={() => setShowSchedule(true)} style={{
                 marginTop: 16, backgroundColor: '#16a34a', color: '#fff', border: 'none',
                 borderRadius: 8, padding: '10px 20px', fontSize: 13, fontWeight: 700, cursor: 'pointer',
               }}>
                 Schedule First Match
-              </button>
+              </button>}
             </Card>
           )}
 

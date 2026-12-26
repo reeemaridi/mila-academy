@@ -18,17 +18,17 @@ export interface TeamRow {
 type ApiStudent = Omit<StudentRow, 'attendance_rate' | 'overall_rating' | 'awards'> & {
   awards: string[] | null
   archived_at: string | null
+  attendance_rate?: number
+  overall_rating?: number
 }
 
 function toStudentRow(s: ApiStudent): StudentRow {
   return {
     ...s,
     awards: s.awards ?? [],
-    // Not tracked on the student record itself yet — Ratings/Attendance
-    // tabs compute their own demo numbers from these as a seed until
-    // those subsystems get their own migration.
-    attendance_rate: 0,
-    overall_rating: 0,
+    // Worked out by the server from the attendance and ratings tables.
+    attendance_rate: Number(s.attendance_rate) || 0,
+    overall_rating: Number(s.overall_rating) || 0,
   }
 }
 

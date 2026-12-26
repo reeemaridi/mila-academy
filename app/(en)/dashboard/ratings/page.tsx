@@ -2,11 +2,13 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { IconStar, IconUsers, IconX, IconCheck } from '@tabler/icons-react'
-import { TEAMS, loadAllStudents, generateRatings, teamName, type StudentRow, type RatingEntry } from '../students/data'
+import { TEAMS, loadAllStudents, teamName, type StudentRow, type RatingEntry } from '../students/data'
+import { fetchRatings, saveRatings, latestByStudent, type RatingEntryWithStudent } from './data'
 import { useRoster } from '../hooks/useRoster'
 import { toast } from '../components/toast'
 import { useModal, modalOverlayProps } from '../hooks/useModal'
-import { getCurrentUser } from '@/lib/auth'
+import { getCurrentUser, hasAccess } from '@/lib/auth'
+import { useRequireAccess } from '../hooks/useRequireAccess'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -19,14 +21,8 @@ function ratingColor(v: number) {
   return '#ef4444'
 }
 
-function getLatestOverall(student: StudentRow): number {
-  try {
-    const stored: RatingEntry[] = JSON.parse(localStorage.getItem(`mila_ratings_${student.id}`) ?? '[]')
-    if (stored.length > 0) return stored[0].overall
-  } catch {}
-  const gen = generateRatings(student.id, student.overall_rating)
-  return gen[0]?.overall ?? 0
-}
+/** Each student's newest rating, from the database (see ./data.ts). */
+type Latest = Map<string, RatingEntryWithStudent>
 
 // ── Rating Bar ────────────────────────────────────────────────────────────────
 
@@ -72,13 +68,14 @@ function overall(s: SliderState) {
 }
 
 function RateSessionModal({
-  students, coachName, onSave, onClose,
-}: { students: StudentRow[]; coachName: string; onSave: () => void; onClose: () => void }) {
+  students, onSave, onClose,
+}: { students: StudentRow[]; onSave: () => void; onClose: () => void }) {
   const [date,    setDate]    = useState(new Date().toISOString().split('T')[0])
   const [ratings, setRatings] = useState<Record<string, SliderState>>(
     () => Object.fromEntries(students.map(s => [s.id, { ...DEFAULT_SLIDERS }]))
   )
   const [notes, setNotes] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const FIELD: React.CSSProperties = { width: '100%', backgroundColor: 'var(--bg-card)', border: '0.5px solid var(--border)', borderRadius: 8, color: 'var(--text-secondary)', fontSize: 13, padding: '9px 12px', outline: 'none', boxSizing: 'border-box', colorScheme: 'dark' }
   const LBL: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 10, fontWeight: 700, letterSpacing: '0.5px', display: 'block', marginBottom: 4 }
@@ -87,21 +84,18 @@ function RateSessionModal({
     setRatings(p => ({ ...p, [sid]: { ...p[sid], [field]: val } }))
   }
 
-  function save() {
-    students.forEach(s => {
-      const sl = ratings[s.id] ?? DEFAULT_SLIDERS
-      const entry: RatingEntry = {
-        id: `r-${Date.now()}-${s.id}`, date, coach: coachName,
-        technique: sl.technique, fitness: sl.fitness, attitude: sl.attitude, teamwork: sl.teamwork,
-        overall: overall(sl), notes,
-      }
-      try {
-        const existing: RatingEntry[] = JSON.parse(localStorage.getItem(`mila_ratings_${s.id}`) ?? '[]')
-        localStorage.setItem(`mila_ratings_${s.id}`, JSON.stringify([entry, ...existing]))
-      } catch {}
-    })
-    toast(`Ratings saved for ${students.length} students`)
-    onSave()
+  async function save() {
+    if (saving) return
+    if (!date) { toast('Pick a date', 'error'); return }
+    setSaving(true)
+    try {
+      await saveRatings(date, students.map(s => ({ student_id: s.id, ...(ratings[s.id] ?? DEFAULT_SLIDERS) })), notes.trim())
+      toast(`Ratings saved for ${students.length} students`, 'success')
+      onSave()
+    } catch (err) {
+      toast(`Could not save the ratings: ${err instanceof Error ? err.message : 'try again'}`, 'error')
+      setSaving(false)
+    }
   }
 
   const SLIDER_FIELDS: Array<{ key: keyof SliderState; label: string }> = [
@@ -184,8 +178,8 @@ function RateSessionModal({
           })}
         </div>
 
-        <button onClick={save} style={{ marginTop: 20, width: '100%', padding: '12px 0', borderRadius: 10, fontSize: 14, fontWeight: 700, backgroundColor: '#16a34a', color: '#fff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-          <IconCheck size={16} /> Save Session Ratings
+        <button onClick={save} disabled={saving} style={{ marginTop: 20, width: '100%', padding: '12px 0', borderRadius: 10, fontSize: 14, fontWeight: 700, backgroundColor: '#16a34a', color: '#fff', border: 'none', cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.7 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <IconCheck size={16} /> {saving ? 'Saving…' : 'Save Session Ratings'}
         </button>
       </div>
     </div>
@@ -194,22 +188,19 @@ function RateSessionModal({
 
 // ── Leaderboard ───────────────────────────────────────────────────────────────
 
-function Leaderboard({ students }: { students: StudentRow[] }) {
-  const [refresh, setRefresh] = useState(0)
-
+function Leaderboard({ students, latest, onRefresh }: { students: StudentRow[]; latest: Latest; onRefresh: () => void }) {
   const ranked = useMemo(() => {
     return students
-      .map(s => ({ ...s, score: getLatestOverall(s) }))
+      .map(s => ({ ...s, score: latest.get(s.id)?.overall ?? 0 }))
       .sort((a, b) => b.score - a.score)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [students, refresh])
+  }, [students, latest])
 
   const medals = ['🥇', '🥈', '🥉']
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 14 }}>
-        <button onClick={() => setRefresh(r => r + 1)} style={{ backgroundColor: 'var(--bg-card)', border: '0.5px solid var(--border)', color: 'var(--text-secondary)', fontSize: 12, padding: '7px 14px', borderRadius: 8, cursor: 'pointer' }}>
+        <button onClick={onRefresh} style={{ backgroundColor: 'var(--bg-card)', border: '0.5px solid var(--border)', color: 'var(--text-secondary)', fontSize: 12, padding: '7px 14px', borderRadius: 8, cursor: 'pointer' }}>
           ↻ Refresh
         </button>
       </div>
@@ -227,15 +218,7 @@ function Leaderboard({ students }: { students: StudentRow[] }) {
           <tbody>
             {ranked.map((s, i) => {
               const col = acColor(s.team_id)
-              let latestEntry: RatingEntry | null = null
-              try {
-                const stored: RatingEntry[] = JSON.parse(localStorage.getItem(`mila_ratings_${s.id}`) ?? '[]')
-                latestEntry = stored[0] ?? null
-              } catch {}
-              if (!latestEntry) {
-                const gen = generateRatings(s.id, s.overall_rating)
-                latestEntry = gen[0] ?? null
-              }
+              const latestEntry: RatingEntry | null = latest.get(s.id) ?? null
               const scoreColor = ratingColor(s.score)
 
               return (
@@ -282,22 +265,37 @@ function Leaderboard({ students }: { students: StudentRow[] }) {
 // ── Main Page ──────────────────────────────────────────────────────────────────
 
 export default function RatingsPage() {
+  const { user: guardedUser, loading: guardLoading } = useRequireAccess('ratings')
+  const canRate = !!guardedUser && hasAccess('ratings', 'edit', guardedUser)
   const [tab,         setTab]         = useState<'ratings' | 'leaderboard'>('ratings')
   const [teamId,      setTeamId]      = useState('')
   const [students,    setStudents]    = useState<StudentRow[]>([])
   const [loading,     setLoading]     = useState(true)
   const [showModal,   setShowModal]   = useState(false)
-  const [coachName,   setCoachName]   = useState('Coach')
   const rosterVersion = useRoster()
 
+  // Ratings from the database; reloaded after a session is saved.
+  const [ratingList, setRatingList] = useState<RatingEntryWithStudent[]>([])
+  const [ratingsKey, setRatingsKey] = useState(0)
   useEffect(() => {
-    setTimeout(() => {
+    let cancelled = false
+    fetchRatings()
+      .then(list => { if (!cancelled) setRatingList(list) })
+      .catch(err => { if (!cancelled) toast(`Could not load ratings: ${err instanceof Error ? err.message : 'try again'}`, 'error') })
+    return () => { cancelled = true }
+  }, [ratingsKey])
+  const latest = useMemo(() => latestByStudent(ratingList), [ratingList])
+
+  useEffect(() => {
+    // Deferred so the state updates don't run synchronously inside the effect.
+    const t = setTimeout(() => {
       const authUser = getCurrentUser()
-      setCoachName(authUser?.name ?? 'Coach')
       const all = loadAllStudents()
-      if (authUser?.role === 'coach' && authUser.teamId) {
-        setStudents(all.filter(s => s.team_id === authUser.teamId))
-        setTeamId(authUser.teamId)
+      if (authUser?.role === 'coach') {
+        // The server already limits a coach to their own teams (all of them,
+        // not just the one on the account), so keep every student it returned.
+        setStudents(all)
+        if (authUser.teamId) setTeamId(id => id || authUser.teamId!)
       } else if (authUser?.role === 'parent' || authUser?.role === 'student') {
         setStudents(all.filter(s => String(s.id) === String(authUser.studentId)))
         const own = all.find(s => String(s.id) === String(authUser.studentId))
@@ -306,7 +304,8 @@ export default function RatingsPage() {
         setStudents(all)
       }
       setLoading(false)
-    }, 400)
+    }, 0)
+    return () => clearTimeout(t)
   }, [rosterVersion])
 
   const teamStudents = useMemo(() => students.filter(s => s.team_id === teamId), [students, teamId])
@@ -319,6 +318,7 @@ export default function RatingsPage() {
     backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center', backgroundSize: '11px',
   }
 
+  if (guardLoading) return null
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
       {/* Header */}
@@ -350,7 +350,7 @@ export default function RatingsPage() {
               <option value="">Select team…</option>
               {TEAMS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
-            {teamId && teamStudents.length > 0 && (
+            {canRate && teamId && teamStudents.length > 0 && (
               <button onClick={() => setShowModal(true)} style={{ display: 'flex', alignItems: 'center', gap: 8, backgroundColor: '#f5c518', color: '#000', border: 'none', borderRadius: 10, padding: '10px 20px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
                 <IconStar size={15} /> Rate Session
               </button>
@@ -372,18 +372,9 @@ export default function RatingsPage() {
             <div style={{ backgroundColor: 'var(--bg-card)', border: '0.5px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
               {teamStudents.map((s, i) => {
                 const col = acColor(s.team_id)
-                const ov = getLatestOverall(s)
+                const last: RatingEntry | null = latest.get(s.id) ?? null
+                const ov = last?.overall ?? 0
                 const ovCol = ratingColor(ov)
-
-                let latest: RatingEntry | null = null
-                try {
-                  const stored: RatingEntry[] = JSON.parse(localStorage.getItem(`mila_ratings_${s.id}`) ?? '[]')
-                  latest = stored[0] ?? null
-                } catch {}
-                if (!latest) {
-                  const gen = generateRatings(s.id, s.overall_rating)
-                  latest = gen[0] ?? null
-                }
 
                 return (
                   <div key={s.id} style={{ padding: '16px 20px', borderTop: i > 0 ? '1px solid var(--border)' : 'none' }}>
@@ -401,7 +392,7 @@ export default function RatingsPage() {
                       </div>
                     </div>
                     <div className="form-row-2" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '6px 20px' }}>
-                      {([['Technique', latest?.technique], ['Fitness', latest?.fitness], ['Attitude', latest?.attitude], ['Teamwork', latest?.teamwork]] as [string, number | undefined][]).map(([label, val]) => (
+                      {([['Technique', last?.technique], ['Fitness', last?.fitness], ['Attitude', last?.attitude], ['Teamwork', last?.teamwork]] as [string, number | undefined][]).map(([label, val]) => (
                         <div key={label}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
                             <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{label}</span>
@@ -410,7 +401,7 @@ export default function RatingsPage() {
                         </div>
                       ))}
                     </div>
-                    {latest?.date && <p style={{ color: 'var(--text-muted)', fontSize: 10, margin: '8px 0 0', textAlign: 'right' }}>Last rated: {latest.date}</p>}
+                    {last?.date && <p style={{ color: 'var(--text-muted)', fontSize: 10, margin: '8px 0 0', textAlign: 'right' }}>Last rated: {last.date}{last.coach && last.coach !== '—' ? ` by ${last.coach}` : ''}</p>}
                   </div>
                 )
               })}
@@ -421,15 +412,14 @@ export default function RatingsPage() {
 
       {/* ── LEADERBOARD TAB ─────────────────────────────────────────── */}
       {tab === 'leaderboard' && (
-        loading ? <Skeleton /> : <Leaderboard students={students} />
+        loading ? <Skeleton /> : <Leaderboard students={students} latest={latest} onRefresh={() => setRatingsKey(k => k + 1)} />
       )}
 
       {/* Modal */}
-      {showModal && teamStudents.length > 0 && (
+      {showModal && canRate && teamStudents.length > 0 && (
         <RateSessionModal
           students={teamStudents}
-          coachName={coachName}
-          onSave={() => setShowModal(false)}
+          onSave={() => { setShowModal(false); setRatingsKey(k => k + 1) }}
           onClose={() => setShowModal(false)}
         />
       )}

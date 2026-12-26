@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSession } from '@/lib/api-auth'
+import { getSession, type ApiSession } from '@/lib/api-auth'
+import { coachTeamIds } from '@/lib/server/coach-scope'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
 import { readJson, dbError, badRequest, unauthorized } from '@/lib/api-fields'
 import { isUuid } from '@/lib/server/documents'
@@ -7,12 +8,48 @@ import { PAYMENT_COLUMNS, paymentAccess, paymentRowProblem } from '@/lib/server/
 
 const forbidden = () => NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
+
+// GET /api/admin/payments?month=YYYY-MM   → every record of that month (monthly rows for the
+//                                           month and per-session rows on its days)
+// GET /api/admin/payments?from=YYYY-MM    → every record from that month on
+// Admins see all students; coaches an administrator allowed see their own teams.
+async function listPeriod(session: ApiSession, month: string | null, from: string | null) {
+  if (session.role !== 'admin' && !(session.role === 'coach' && session.user.can_view_payments)) return forbidden()
+
+  let query = getSupabaseAdmin().from('payments').select(`${PAYMENT_COLUMNS}, students!inner(team_id, academy)`)
+    .order('period_label', { ascending: false })
+    .limit(20_000)
+  if (month) query = query.or(`period_label.eq.${month},period_label.like.${month}-%`)
+  if (from) query = query.gte('period_label', from)
+  if (session.role === 'coach') {
+    const ids = await coachTeamIds(session)
+    query = ids ? query.in('students.team_id', ids) : query.in('students.academy', session.academies)
+  }
+
+  const { data, error } = await query
+  if (error) return dbError('payments.list-period', error)
+  const rows = (data ?? []).map(r => {
+    const { students: _s, ...row } = r as Record<string, unknown>
+    return row
+  })
+  return NextResponse.json({ data: rows })
+}
+
 // GET /api/admin/payments?student_id=<uuid>  → that student's payment records, newest period first
 export async function GET(req: NextRequest) {
   const session = await getSession()
   if (!session) return unauthorized()
 
-  const studentId = req.nextUrl.searchParams.get('student_id')
+  const params = req.nextUrl.searchParams
+  const month = params.get('month'), from = params.get('from')
+  if (month !== null || from !== null) {
+    if (month !== null && !MONTH.test(month)) return badRequest('month must look like 2027-01')
+    if (from !== null && !MONTH.test(from)) return badRequest('from must look like 2027-01')
+    return listPeriod(session, month, from)
+  }
+
+  const studentId = params.get('student_id')
   if (!isUuid(studentId)) return badRequest('student_id is required')
   if (!(await paymentAccess(session, studentId)).view) return forbidden()
 

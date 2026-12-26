@@ -1,5 +1,8 @@
 'use client'
 
+import { fetchMatches, type MatchRecord } from './matches/data'
+import { TEAMS } from './students/data'
+import { lockScroll } from '@/lib/scroll-lock'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import Image from 'next/image'
@@ -133,6 +136,18 @@ function GlobalSearch({
   const router = useRouter()
   const ref    = useRef<HTMLDivElement>(null)
 
+  // Matches come from the database, fetched the first time something is typed.
+  const [matches, setMatches] = useState<MatchRecord[] | null>(null)
+  const wantMatches = query.trim() !== '' && matches === null
+  useEffect(() => {
+    if (!wantMatches) return
+    let cancelled = false
+    fetchMatches(id => TEAMS.find(t => t.id === id)?.name ?? '')
+      .then(list => { if (!cancelled) setMatches(list) })
+      .catch(() => { if (!cancelled) setMatches([]) })
+    return () => { cancelled = true }
+  }, [wantMatches])
+
   const results = useMemo<SearchResult[]>(() => {
     if (!query.trim()) return []
     const lq  = query.toLowerCase()
@@ -151,18 +166,14 @@ function GlobalSearch({
       }
     })
 
-    try {
-      const matches: Array<{ id: string; opponent: string; team_name: string; date: string; status: string }> =
-        JSON.parse(localStorage.getItem('mila_matches') ?? '[]')
-      matches.forEach(m => {
-        if (m.opponent.toLowerCase().includes(lq) || m.team_name.toLowerCase().includes(lq)) {
-          out.push({ label: `vs ${m.opponent}`, sub: `${m.team_name} · ${m.date} · ${m.status}`, href: '/dashboard/matches', category: 'Match' })
-        }
-      })
-    } catch {}
+    for (const m of matches ?? []) {
+      if (m.opponent.toLowerCase().includes(lq) || m.team_name.toLowerCase().includes(lq)) {
+        out.push({ label: `vs ${m.opponent}`, sub: [m.team_name, m.date, m.status].filter(Boolean).join(' · '), href: '/dashboard/matches', category: 'Match' })
+      }
+    }
 
     return out.slice(0, 8)
-  }, [query, students, coaches])
+  }, [query, students, coaches, matches])
 
   useEffect(() => {
     function handler(e: MouseEvent) {
@@ -422,9 +433,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // drag anywhere on the overlay moved the content underneath.
   useEffect(() => {
     if (!sidebarOpen) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previous }
+    return lockScroll()
   }, [sidebarOpen])
 
   async function handleLogout() {

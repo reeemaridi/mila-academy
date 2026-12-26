@@ -1,6 +1,8 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
+import { fetchSessions } from '../attendance/data'
+import { isValidEmail, normalizeEmail, EMAIL_RULES } from '@/lib/email'
 import { IconPlus, IconX, IconPencil, IconTrash } from '@tabler/icons-react'
 import { toast } from '../components/toast'
 import { useRequireAccess } from '../hooks/useRequireAccess'
@@ -113,7 +115,9 @@ function CoachFormModal({
   async function save() {
     const name = form.name.trim()
     if (!name) { setError('Full name is required.'); return }
-    if (!editing && !/^[^s@]+@[^s@]+.[^s@]+$/.test(form.email.trim())) { setError('A valid email is required: it is the coach’s sign-in.'); return }
+    // The old check here was missing its backslashes, so it refused any email
+    // containing the letter "s" (sami@gmail.com was "not valid").
+    if (!editing && !isValidEmail(normalizeEmail(form.email))) { setError(`A valid email is required: it is the coach’s sign-in. ${EMAIL_RULES}`); return }
 
     const values: CoachInput = {
       name,
@@ -256,16 +260,17 @@ function CoachDetailModal({
 }) {
   const [tab, setTab] = useState<Tab>('Profile')
 
-  // Attendance is still the localStorage system, so this only ever has rows
-  // for sessions recorded through that screen. Real coaches start empty.
-  const sessions = useMemo<SessionRecord[]>(() => {
-    try {
-      const all: SessionRecord[] = JSON.parse(localStorage.getItem('mila_attendance_sessions') ?? '[]')
-      return all.filter(s => s.coach === coach.session_name)
-    } catch {
-      return []
-    }
-  }, [coach.session_name])
+  // Sessions for this coach's teams, or ones they recorded themselves, from the database.
+  const [sessions, setSessions] = useState<SessionRecord[]>([])
+  useEffect(() => {
+    let cancelled = false
+    const teams = coach.team_ids ?? []
+    const names = new Set([coach.name, coach.session_name].filter(Boolean).map(n => n.trim().toLowerCase()))
+    fetchSessions(id => lookup.name(id))
+      .then(all => { if (!cancelled) setSessions(all.filter(s => teams.includes(s.team_id) || names.has(s.coach.trim().toLowerCase()))) })
+      .catch(() => { if (!cancelled) setSessions([]) })
+    return () => { cancelled = true }
+  }, [coach.team_ids, coach.name, coach.session_name, lookup])
 
   const col = '#f5c518'
 
