@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSession, type ApiSession } from '@/lib/api-auth'
+import { getSession } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
 import { readJson, dbError, badRequest, unauthorized } from '@/lib/api-fields'
 import { isUuid } from '@/lib/server/documents'
 import { coachTeamIds } from '@/lib/server/coach-scope'
+import { mayUseTeam } from '@/lib/server/student-scope'
 
 // Attendance, stored per student per day in attendance_records. This used to
 // live in each browser's localStorage, so a session a coach recorded was only
@@ -13,14 +14,6 @@ const forbidden = () => NextResponse.json({ error: 'Forbidden' }, { status: 403 
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 const STATUSES = new Set(['present', 'late', 'absent'])
 const COLUMNS = 'student_id, session_date, status, team_id, recorded_by, recorded_at, students!inner(name, academy)'
-
-/** Whether this coach may record attendance for this team. */
-async function coachMayUseTeam(session: ApiSession, teamId: string): Promise<boolean> {
-  const ids = await coachTeamIds(session)
-  if (ids) return ids.includes(teamId)
-  const { data } = await getSupabaseAdmin().from('teams').select('academy').eq('id', teamId).maybeSingle()
-  return !!data && session.academies.includes(data.academy as string)
-}
 
 // GET /api/attendance?from=YYYY-MM-DD&to=YYYY-MM-DD&team_id=<uuid>&student_id=<uuid>
 // Every filter is optional. Admins see everything, coaches their own teams
@@ -89,7 +82,7 @@ export async function PUT(req: NextRequest) {
     if (typeof status !== 'string' || !STATUSES.has(status)) return badRequest('Status must be present, late or absent')
   }
 
-  if (session.role === 'coach' && !(await coachMayUseTeam(session, teamId))) return forbidden()
+  if (!(await mayUseTeam(session, teamId))) return forbidden()
 
   const db = getSupabaseAdmin()
   // Every student on the sheet must really be on that team.

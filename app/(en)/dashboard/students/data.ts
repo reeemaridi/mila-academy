@@ -89,14 +89,9 @@ export const BASE_STUDENTS: StudentRow[] = []
 
 // ── History ───────────────────────────────────────────────────────────────────
 //
-// Attendance comes from the database (see ../attendance/data.ts) and billing
-// months and payments from the ledger (see ../payments/billing.ts). Ratings are
-// not stored in the database yet, so there is nothing to generate: this returns
-// no entries (nothing is made up).
-
-export function generateRatings(_id: string, _overallRating: number): RatingEntry[] {
-  return []
-}
+// Attendance, ratings and matches come from the database (see
+// ../attendance/data.ts, ../ratings/data.ts, ../matches/data.ts) and billing
+// months and payments from the ledger (see ../payments/billing.ts).
 
 export function generatePayments(_id: string, _currentStatus: StudentRow['payment_status']): PaymentEntry[] {
   return []

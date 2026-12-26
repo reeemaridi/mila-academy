@@ -4,9 +4,10 @@ import { useRoster } from '../hooks/useRoster'
 import { useState } from 'react'
 import { IconChartBar, IconCheck } from '@tabler/icons-react'
 import {
-  TEAMS, loadAllStudents, generateRatings, teamName,
+  TEAMS, loadAllStudents, teamName,
 } from '../students/data'
 import { fetchAttendance, type AttendanceRow } from '../attendance/data'
+import { fetchRatings } from '../ratings/data'
 import { currentBillingMonth, monthLabel, fetchMonthPayments, studentMonth } from '../payments/billing'
 
 /** Attendance rows of one month, by student id. */
@@ -147,14 +148,14 @@ async function generateProgressPDF() {
   const autoTable = await getAutoTable()
   const students  = loadAllStudents()
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
-  const allAttendance = await fetchAttendance()
+  const [allAttendance, allRatings] = await Promise.all([fetchAttendance(), fetchRatings()])
 
   students.forEach((s, idx) => {
     if (idx > 0) doc.addPage()
 
     pdfHeader(doc, `Player Progress Report — ${s.name}`, `${teamName(s.team_id)}  ·  #${s.jersey_number}  ·  ${s.position}`)
 
-    const ratings = generateRatings(s.id, s.overall_rating)
+    const ratings = allRatings.filter(r => r.student_id === s.id)
     const head = [['Date', 'Coach', 'Technique', 'Fitness', 'Attitude', 'Teamwork', 'Overall', 'Notes']]
     const body = ratings.map(r => [r.date, r.coach, r.technique, r.fitness, r.attitude, r.teamwork, r.overall, r.notes || '—'])
 

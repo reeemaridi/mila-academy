@@ -8,7 +8,7 @@ import { fetchStudents, fetchTeams, type TeamRow } from './students/api'
 import type { StudentRow } from './students/data'
 import { fetchSessions, type SessionRecord } from './attendance/data'
 import { currentBillingMonth, monthLabel, fetchMonthPayments, studentMonth, monthTotals, type LedgerRow } from './payments/billing'
-import { loadAllMatches } from './matches/data'
+import { fetchMatches, type MatchRecord } from './matches/data'
 import {
   IconUsers,
   IconClipboardList,
@@ -164,7 +164,14 @@ export default function DashboardHome() {
       .catch(() => { if (!cancelled) setSessions([]) })
     return () => { cancelled = true }
   }, [teams])
-  const matches  = useMemo(() => loadAllMatches(), [])
+  const [matches, setMatches] = useState<MatchRecord[]>([])
+  useEffect(() => {
+    let cancelled = false
+    fetchMatches(id => teams.find(t => t.id === id)?.name ?? 'Team')
+      .then(list => { if (!cancelled) setMatches(list) })
+      .catch(() => { if (!cancelled) setMatches([]) })
+    return () => { cancelled = true }
+  }, [teams])
 
   const academyStudents = useMemo(
     () => selectedAcademy === 'Both' ? students : students.filter(s => s.academy === selectedAcademy),

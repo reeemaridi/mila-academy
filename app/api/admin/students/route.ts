@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from '@/lib/supabase-admin'
 import { STUDENT_FIELDS, pick, readJson, dbError, badRequest, unauthorized, stripPayments } from '@/lib/api-fields'
 import { hashPassword, passwordProblem } from '@/lib/server/passwords'
 import { coachTeamIds } from '@/lib/server/coach-scope'
+import { withStats } from '@/lib/server/student-stats'
 import { toPublic, findUserByEmail, isValidEmail, normalizeEmail, type UserRecord } from '@/lib/server/users'
 import { temporaryPassword, isDuplicateEmail } from '../users/validate'
 
@@ -27,9 +28,11 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query
   if (error) return dbError('students.list', error)
+  // Attendance rate and latest rating, from the attendance and ratings tables.
+  const rows = await withStats((data ?? []) as Array<Record<string, unknown> & { id: string }>)
   // A coach without the payments permission never receives money fields.
   const hidePayments = session.role === 'coach' && !session.user.can_view_payments
-  return NextResponse.json({ data: hidePayments ? (data ?? []).map(stripPayments) : data })
+  return NextResponse.json({ data: hidePayments ? rows.map(stripPayments) : rows })
 }
 
 // Admin only. Optional `account: { email, role: 'parent' | 'student', password? }`
