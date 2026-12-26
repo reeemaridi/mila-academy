@@ -36,9 +36,11 @@ export async function GET() {
 
   const { data, error } = await query
   if (error) return dbError('matches.list', error)
+  // A match's notes are the coach's own; families get the score, scorers and lineup only.
+  const family = session.role === 'parent' || session.role === 'student'
   const rows = (data ?? []).map(r => {
-    const { teams: _t, ...row } = r as Record<string, unknown>
-    return row
+    const { teams: _t, notes, ...row } = r as Record<string, unknown>
+    return family ? { ...row, notes: '' } : { ...row, notes }
   })
   return NextResponse.json({ data: rows })
 }

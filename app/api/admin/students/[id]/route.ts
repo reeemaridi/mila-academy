@@ -30,7 +30,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   // student's own parent/student login too.
   if (session.role === 'parent' || session.role === 'student') {
     const { notes: _notes, ...rest } = data as Record<string, unknown>
-    return NextResponse.json({ data: { ...rest, notes: '' } })
+    // The child's own login doesn't see fees either (see lib/server/payments.ts).
+    const visible = session.role === 'student' ? stripPayments(rest) : rest
+    return NextResponse.json({ data: { ...visible, notes: '' } })
   }
   if (session.role === 'coach') {
     const ok = inCoachScope(await coachTeamIds(session), session, data)
