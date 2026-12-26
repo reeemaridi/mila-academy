@@ -16,6 +16,7 @@ import {
 } from '@tabler/icons-react'
 import { ToastContainer } from './components/ToastContainer'
 import AdminTour from './components/AdminTour'
+import { Avatar, useMyPhoto } from './components/ProfilePhoto'
 import { useTheme, toggleTheme } from '@/lib/theme'
 import type { StudentRow } from './students/data'
 import { useAdminData } from './components/admin-ui'
@@ -248,7 +249,7 @@ function Sidebar({
   user: SessionUser; pathname: string; onLogout: () => void; open: boolean; onClose: () => void
   students: StudentRow[]; coaches: CoachRow[]
 }) {
-  const initials = user.name.split(' ').map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2)
+  const photo = useMyPhoto(user)
   const navItems = navItemsFor(user)
   const accentHex: Record<string, string> = { MFA: '#16a34a', MBA: '#f97316', Both: '#f5c518' }
 
@@ -310,14 +311,7 @@ function Sidebar({
         {/* Bottom: user info + logout + back to site */}
         <div style={{ padding: '12px 12px 16px', borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-            <div style={{
-              width: 38, height: 38, borderRadius: '50%',
-              backgroundColor: 'rgba(245,197,24,0.15)', border: '1.5px solid rgba(245,197,24,0.4)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, color: 'var(--accent-gold)', fontWeight: 700, fontSize: 13,
-            }}>
-              {initials}
-            </div>
+            <Avatar url={photo.url} name={user.name} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <p style={{ color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {user.name}

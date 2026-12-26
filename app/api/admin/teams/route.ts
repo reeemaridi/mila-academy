@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireRole } from '@/lib/api-auth'
+import { getSession, requireRole } from '@/lib/api-auth'
+import { coachTeamIds } from '@/lib/server/coach-scope'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
 import { TEAM_FIELDS, pick, readJson, dbError, badRequest, unauthorized } from '@/lib/api-fields'
 
 export async function GET() {
-  if (!(await requireRole('admin', 'coach'))) return unauthorized()
+  const session = await getSession()
+  if (session?.role !== 'admin' && session?.role !== 'coach') return unauthorized()
 
-  const { data, error } = await getSupabaseAdmin().from('teams').select('*').order('name', { ascending: true })
+  let query = getSupabaseAdmin().from('teams').select('*').order('name', { ascending: true })
+  // A coach only gets their own teams, so every team picker lists just those.
+  if (session.role === 'coach') query = query.in('id', await coachTeamIds(session))
+  const { data, error } = await query
   if (error) return dbError('teams.list', error)
   return NextResponse.json({ data })
 }

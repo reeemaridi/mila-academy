@@ -7,44 +7,49 @@ import type { ApiSession } from '@/lib/api-auth'
 // The coach's profile (the `coaches` row with the same email as their sign-in)
 // lists their teams, and that list is the source of truth, so an administrator
 // changes a coach's teams in one place. Without a matching profile the single
-// team on the account is used; with neither, the coach is limited to their
-// academies.
+// team on the account is used. A coach with no teams sees no players at all:
+// access never widens to a whole academy, and an archived profile means no
+// teams.
+
+/** Matches no team, so `.in('team_id', ...)` returns nothing. */
+const NO_TEAM = '00000000-0000-0000-0000-000000000000'
 
 const TTL_MS = 10_000
-const cache = new Map<string, { ids: string[] | null; at: number }>()
+const cache = new Map<string, { ids: string[]; at: number }>()
 
 /** Forget cached team lists (called when a coach profile changes). */
 export function clearCoachScopeCache(): void {
   cache.clear()
 }
 
-/** The team ids a coach is limited to, or null for "every team in their academies". */
-export async function coachTeamIds(session: ApiSession): Promise<string[] | null> {
+/** The team ids a coach is limited to. Never empty: no teams gives a list that matches nothing. */
+export async function coachTeamIds(session: ApiSession): Promise<string[]> {
   const email = session.user.email.trim().toLowerCase()
   const hit = cache.get(email)
   if (hit && Date.now() - hit.at < TTL_MS) return hit.ids
 
-  let ids: string[] | null = session.teamId ? [session.teamId] : null
   const { data } = await getSupabaseAdmin()
     .from('coaches')
-    .select('team_ids')
+    .select('team_ids, archived_at')
     .ilike('email', email.replace(/[\\%_]/g, c => `\\${c}`))
-    .is('archived_at', null)
+    .order('archived_at', { ascending: false, nullsFirst: true })
     .limit(1)
     .maybeSingle()
-  const profile = (data?.team_ids as string[] | undefined) ?? []
-  if (profile.length > 0) ids = profile
+  let ids: string[]
+  if (data) ids = data.archived_at ? [] : ((data.team_ids as string[] | null) ?? [])
+  else ids = session.teamId ? [session.teamId] : []
+  if (ids.length === 0) ids = [NO_TEAM]
 
   cache.set(email, { ids, at: Date.now() })
   if (cache.size > 200) cache.clear()
   return ids
 }
 
-/** Whether a coach may see a student with this team and academy. */
+/** Whether a coach may see a student with this team. */
 export function inCoachScope(
-  ids: string[] | null,
-  session: Pick<ApiSession, 'academies'>,
+  ids: string[],
+  _session: Pick<ApiSession, 'academies'>,
   student: { team_id: string | null; academy: string },
 ): boolean {
-  return ids ? !!student.team_id && ids.includes(student.team_id) : session.academies.includes(student.academy as 'MFA' | 'MBA')
+  return !!student.team_id && ids.includes(student.team_id)
 }

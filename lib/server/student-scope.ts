@@ -21,8 +21,5 @@ export async function mayWriteStudents(session: ApiSession, ids: string[]): Prom
 export async function mayUseTeam(session: ApiSession, teamId: string | null): Promise<boolean> {
   if (session.role === 'admin') return true
   if (session.role !== 'coach' || !teamId) return false
-  const ids = await coachTeamIds(session)
-  if (ids) return ids.includes(teamId)
-  const { data } = await getSupabaseAdmin().from('teams').select('academy').eq('id', teamId).maybeSingle()
-  return !!data && session.academies.includes(data.academy as string)
+  return (await coachTeamIds(session)).includes(teamId)
 }

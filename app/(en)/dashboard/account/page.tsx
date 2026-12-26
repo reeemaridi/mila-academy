@@ -7,6 +7,7 @@ import { useSession } from '@/lib/use-session'
 import { toast } from '../components/toast'
 import { PageHeader, Card, Button, TextField, ErrorBanner, Badge, GOLD } from '../components/admin-ui'
 import DocumentsPanel from '../components/DocumentsPanel'
+import { ProfilePhotoCard } from '../components/ProfilePhoto'
 
 const MIN = 8
 
@@ -60,6 +61,8 @@ export default function AccountPage() {
         </div>
       )}
 
+      {!forced && <ProfilePhotoCard user={user} />}
+
       <Card style={{ marginBottom: 16 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '10px 18px', fontSize: 14 }}>
           <span style={{ color: 'var(--text-muted)' }}>Name</span>
@@ -80,7 +83,7 @@ export default function AccountPage() {
 
       {user.role !== 'parent' && user.role !== 'student' && !forced && (
         <div style={{ marginBottom: 16 }}>
-          <h2 style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 700, margin: '0 0 12px' }}>My photo and documents</h2>
+          <h2 style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 700, margin: '0 0 12px' }}>My documents</h2>
           <DocumentsPanel ownerType="user" ownerId={user.id} meId={user.id} isAdmin={user.role === 'admin'} />
         </div>
       )}
