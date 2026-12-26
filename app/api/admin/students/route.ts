@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   if (session.role === 'coach') {
     // The coach's teams come from their profile (see lib/server/coach-scope.ts).
     const ids = await coachTeamIds(session)
-    query = ids ? query.in('team_id', ids) : query.in('academy', session.academies)
+    query = query.in('team_id', ids)
   }
 
   const { data, error } = await query

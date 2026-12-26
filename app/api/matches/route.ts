@@ -24,7 +24,7 @@ export async function GET() {
 
   if (session.role === 'coach') {
     const ids = await coachTeamIds(session)
-    query = ids ? query.in('team_id', ids) : query.in('teams.academy', session.academies)
+    query = query.in('team_id', ids)
   } else if (session.role === 'parent' || session.role === 'student') {
     if (!session.studentId) return NextResponse.json({ data: [] })
     const { data: s } = await db.from('students').select('team_id').eq('id', session.studentId).maybeSingle()

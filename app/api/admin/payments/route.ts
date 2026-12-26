@@ -24,7 +24,7 @@ async function listPeriod(session: ApiSession, month: string | null, from: strin
   if (from) query = query.gte('period_label', from)
   if (session.role === 'coach') {
     const ids = await coachTeamIds(session)
-    query = ids ? query.in('students.team_id', ids) : query.in('students.academy', session.academies)
+    query = query.in('students.team_id', ids)
   }
 
   const { data, error } = await query

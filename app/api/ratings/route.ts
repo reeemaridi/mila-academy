@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
 
   if (session.role === 'coach') {
     const ids = await coachTeamIds(session)
-    query = ids ? query.in('students.team_id', ids) : query.in('students.academy', session.academies)
+    query = query.in('students.team_id', ids)
   } else if (session.role === 'parent' || session.role === 'student') {
     if (!session.studentId) return NextResponse.json({ data: [] })
     query = query.eq('student_id', session.studentId)

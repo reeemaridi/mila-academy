@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   IconMapPin, IconCalendar, IconClock, IconPlus,
   IconTrophy, IconChevronDown, IconChevronUp, IconUsers, IconX,
@@ -203,12 +204,15 @@ function ScheduleMatchModal({ onSave, onClose }: { onSave: (m: NewMatch) => Prom
 // ── Pitch Canvas ───────────────────────────────────────────────────────────────
 
 function PitchCanvas({
-  slots, lineup, students, onSlotClick,
+  slots, lineup, students, onSlotPointerDown, highlight,
 }: {
   slots: FSlot[]
   lineup: (string | null)[]
   students: StudentRow[]
-  onSlotClick: (idx: number) => void
+  /** Starts dragging the player in a slot; left out when the lineup is read-only. */
+  onSlotPointerDown?: (e: React.PointerEvent, idx: number) => void
+  /** The slot a dragged player is over. */
+  highlight?: number | null
 }) {
   return (
     <div style={{
@@ -246,15 +250,19 @@ function PitchCanvas({
         const sid = lineup[idx]
         const st = sid ? students.find(s => s.id === sid) : null
         return (
-          <div key={idx} onClick={() => onSlotClick(idx)} style={{
+          <div key={idx} data-slot={idx}
+            onPointerDown={onSlotPointerDown && st ? e => onSlotPointerDown(e, idx) : undefined}
+            style={{
             position: 'absolute',
             left: `${slot.x}%`, top: `${slot.y}%`,
-            transform: 'translate(-50%,-50%)',
+            transform: `translate(-50%,-50%) scale(${highlight === idx ? 1.25 : 1})`,
             width: 34, height: 34, borderRadius: '50%',
             backgroundColor: st ? '#f5c518' : 'rgba(255,255,255,0.08)',
-            border: `2px solid ${st ? '#d4a800' : 'rgba(255,255,255,0.4)'}`,
+            border: `2px solid ${highlight === idx ? '#fff' : st ? '#d4a800' : 'rgba(255,255,255,0.4)'}`,
+            boxShadow: highlight === idx ? '0 0 0 4px rgba(255,255,255,0.25)' : 'none',
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-            cursor: 'pointer', transition: 'all 0.15s ease', userSelect: 'none',
+            cursor: onSlotPointerDown && st ? 'grab' : 'default', transition: 'all 0.15s ease', userSelect: 'none',
+            touchAction: onSlotPointerDown ? 'none' : 'auto',
           }} title={st ? st.name : slot.label}>
             <span style={{ fontSize: 9, fontWeight: 800, color: st ? '#000' : 'rgba(255,255,255,0.7)', lineHeight: 1 }}>
               {st ? initials(st.name) : slot.label}
@@ -312,6 +320,77 @@ function LineupModal({
     onSave?.(lineup.filter(Boolean) as string[])
   }
 
+  // ── Drag and drop ──
+  // Drag a squad player onto a position, drag between positions to move or
+  // swap, or drag off the pitch back to the squad list to take them out.
+  // Works with a mouse, a finger or a pen. A tap without moving still places
+  // (squad) or removes (pitch) a player.
+  type Drag = { id: string; from: number | null; sx: number; sy: number; x: number; y: number; moved: boolean }
+  const dragRef = useRef<Drag | null>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const [over, setOver] = useState<number | 'bench' | null>(null)
+  const dragging = drag !== null
+
+  function targetAt(x: number, y: number): number | 'bench' | null {
+    const el = document.elementFromPoint(x, y)?.closest('[data-slot],[data-bench]') as HTMLElement | null
+    if (!el) return null
+    return el.dataset.bench !== undefined ? 'bench' : Number(el.dataset.slot)
+  }
+
+  function place(d: Drag, target: number | 'bench' | null) {
+    if (target === null) return
+    setLineup(prev => {
+      const next = [...prev]
+      if (target === 'bench') { if (d.from !== null) next[d.from] = null; return next }
+      const occupant = next[target]
+      if (d.from !== null) next[d.from] = occupant // swap (or leave the old spot empty)
+      next[target] = d.id
+      return next
+    })
+  }
+
+  function startDrag(e: React.PointerEvent, id: string, from: number | null) {
+    if (readOnly || (e.pointerType === 'mouse' && e.button !== 0)) return
+    const d = { id, from, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, moved: false }
+    dragRef.current = d
+    setDrag(d)
+  }
+
+  useEffect(() => {
+    if (!dragging) return
+    function move(e: PointerEvent) {
+      const d = dragRef.current
+      if (!d) return
+      const moved = d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6
+      const next = { ...d, x: e.clientX, y: e.clientY, moved }
+      dragRef.current = next
+      setDrag(next)
+      setOver(moved ? targetAt(e.clientX, e.clientY) : null)
+    }
+    function up(e: PointerEvent) {
+      const d = dragRef.current
+      dragRef.current = null
+      setDrag(null)
+      setOver(null)
+      if (!d) return
+      if (!d.moved) { if (d.from === null) addPlayer(d.id); else removeSlot(d.from); return }
+      place(d, targetAt(e.clientX, e.clientY))
+    }
+    function cancel() { dragRef.current = null; setDrag(null); setOver(null) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+    }
+  // The handlers only use refs and functional state updates.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging])
+
+  const dragged = drag?.moved ? teamStudents.find(s => s.id === drag.id) : null
+
   return (
     <Modal onClose={onClose} wide>
       <ModalHeader title={`Lineup — ${match.team_name} vs ${match.opponent}`} onClose={onClose} />
@@ -334,18 +413,31 @@ function LineupModal({
 
       <div className="mt-lineup">
         {/* Pitch */}
-        <PitchCanvas slots={slots} lineup={lineup} students={teamStudents} onSlotClick={removeSlot} />
+        <PitchCanvas
+          slots={slots} lineup={lineup} students={teamStudents}
+          onSlotPointerDown={readOnly ? undefined : (e, idx) => { const id = lineup[idx]; if (id) startDrag(e, id, idx) }}
+          highlight={typeof over === 'number' ? over : null}
+        />
 
-        {/* Player list */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <p style={{ ...labelStyle, marginBottom: 8 }}>{readOnly ? 'SQUAD' : 'SQUAD — click to place'}</p>
+        {/* Player list (also the drop zone for taking a player off the pitch) */}
+        <div data-bench="" style={{
+          display: 'flex', flexDirection: 'column', gap: 8, borderRadius: 10, padding: 4, margin: -4,
+          outline: over === 'bench' ? '2px dashed #f5c518' : '2px dashed transparent',
+        }}>
+          <p style={{ ...labelStyle, marginBottom: 8 }}>{readOnly ? 'SQUAD' : 'SQUAD — drag onto the pitch, or tap'}</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: 400 }}>
             {bench.map(s => (
-              <button key={s.id} onClick={() => addPlayer(s.id)} style={{
+              <button key={s.id}
+                // Pointer taps are handled by the drag code; this covers the keyboard.
+                onClick={e => { if (e.detail === 0) addPlayer(s.id) }}
+                onPointerDown={e => startDrag(e, s.id, null)}
+                disabled={readOnly}
+                style={{
                 display: 'flex', alignItems: 'center', gap: 10,
                 backgroundColor: 'var(--bg-card)', border: '0.5px solid var(--border)', borderRadius: 8,
-                padding: '8px 10px', cursor: 'pointer', textAlign: 'left',
-                transition: 'border-color 0.15s ease',
+                padding: '8px 10px', cursor: readOnly ? 'default' : 'grab', textAlign: 'left',
+                transition: 'border-color 0.15s ease', userSelect: 'none', touchAction: 'pan-y',
+                opacity: drag?.moved && drag.id === s.id ? 0.4 : 1,
               }}
                 onMouseEnter={e => (e.currentTarget.style.borderColor = '#f5c518')}
                 onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
@@ -369,7 +461,7 @@ function LineupModal({
               <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '12px 0' }}>All players placed</p>
             )}
           </div>
-          <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '4px 0 0' }}>{readOnly ? 'Set by the coach' : 'Click a player on the pitch to remove them'}</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '4px 0 0' }}>{readOnly ? 'Set by the coach' : 'Drag players on the pitch to move or swap them. Drag one back here, or tap it, to take it off.'}</p>
         </div>
       </div>
 
@@ -379,6 +471,17 @@ function LineupModal({
       }}>
         Save Lineup
       </button>}
+
+      {/* The player being dragged follows the pointer. */}
+      {dragged && drag && createPortal(
+        <div style={{
+          position: 'fixed', left: drag.x, top: drag.y, transform: 'translate(-50%,-50%)',
+          width: 40, height: 40, borderRadius: '50%', backgroundColor: '#f5c518', border: '2px solid #d4a800',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#000', fontSize: 11, fontWeight: 800,
+          pointerEvents: 'none', zIndex: 3000, boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+        }}>{initials(dragged.name)}</div>,
+        document.body,
+      )}
     </Modal>
   )
 }
