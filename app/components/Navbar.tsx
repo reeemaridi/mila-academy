@@ -1,4 +1,5 @@
 'use client'
+import { lockScroll } from '@/lib/scroll-lock'
 import { useState, useEffect } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { scrollToSection } from '@/lib/scroll'
@@ -85,8 +86,8 @@ export default function Navbar({
   ).map(l => ({ id: l.id, label: content[l.key] }))
 
   useEffect(() => {
-    document.body.style.overflow = menuOpen ? 'hidden' : ''
-    return () => { document.body.style.overflow = '' }
+    if (!menuOpen) return
+    return lockScroll()
   }, [menuOpen])
 
   // Esc closes the fullscreen mobile menu — it was previously dismissable only

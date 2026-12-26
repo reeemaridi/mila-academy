@@ -4,9 +4,26 @@ import { useRoster } from '../hooks/useRoster'
 import { useState } from 'react'
 import { IconChartBar, IconCheck } from '@tabler/icons-react'
 import {
-  TEAMS, loadAllStudents, generatePayments, generateAttendance, generateRatings, teamName,
-  CURRENT_PAYMENT_MONTH,
+  TEAMS, loadAllStudents, generateRatings, teamName,
 } from '../students/data'
+import { fetchAttendance, type AttendanceRow } from '../attendance/data'
+import { currentBillingMonth, monthLabel, fetchMonthPayments, studentMonth } from '../payments/billing'
+
+/** Attendance rows of one month, by student id. */
+async function attendanceByStudent(month: string): Promise<Map<string, AttendanceRow[]>> {
+  const [y, m] = month.split('-').map(Number)
+  const last = new Date(y, m, 0).getDate()
+  const rows = await fetchAttendance({ from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` })
+  const out = new Map<string, AttendanceRow[]>()
+  for (const r of rows) out.set(r.student_id, [...(out.get(r.student_id) ?? []), r])
+  return out
+}
+
+/** This calendar month as "YYYY-MM" (attendance is not tied to the billing start). */
+function calendarMonth(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
 import { toast } from '../components/toast'
 import { useRequireAccess } from '../hooks/useRequireAccess'
 
@@ -43,13 +60,15 @@ async function generateAttendancePDF() {
   const autoTable = await getAutoTable()
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const students = loadAllStudents()
-  const month = CURRENT_PAYMENT_MONTH
+  const key = calendarMonth()
+  const month = monthLabel(key)
+  const byStudent = await attendanceByStudent(key)
 
   pdfHeader(doc, `Monthly Attendance Report — ${month}`, `Generated ${new Date().toLocaleDateString('en-GB')}`)
 
   const head = [['Student', 'Team', 'Sessions', 'Present', 'Late', 'Absent', 'Rate %']]
   const body = students.map(s => {
-    const att  = generateAttendance(s.id, s.attendance_rate)
+    const att  = byStudent.get(s.id) ?? []
     const pres = att.filter(a => a.status === 'present').length
     const late = att.filter(a => a.status === 'late').length
     const abs  = att.filter(a => a.status === 'absent').length
@@ -76,22 +95,26 @@ async function generateAttendancePDF() {
 async function generatePaymentExcel() {
   const XLSX = await import('xlsx')
   const students = loadAllStudents()
-  const month = CURRENT_PAYMENT_MONTH
+  const key = currentBillingMonth()
+  const month = monthLabel(key)
+  // From the payment ledger. This used to read a payment list that is always
+  // empty, so the export failed with an error before writing anything.
+  const ledger = await fetchMonthPayments(key)
 
   const rows = students.map(s => {
-    const payments = generatePayments(s.id, s.payment_status)
-    const p = payments.find(x => x.month === month) ?? payments[payments.length - 1]
+    const p = studentMonth(s, ledger, key)
     return {
       'Student Name':    s.name,
       'Team':            teamName(s.team_id),
       'Academy':         s.academy,
       'Month':           month,
       'Status':          p.status.charAt(0).toUpperCase() + p.status.slice(1),
-      'Amount Paid ($)': p.status !== 'unpaid' ? p.amount : 0,
-      'Outstanding ($)': p.status === 'unpaid' ? 150 : p.status === 'partial' ? 150 - p.amount : 0,
-      'Due Date':        s.payment_due_date,
-      'Method':          p.method || '—',
-      'Paid Date':       p.paid_date || '—',
+      'Fee ($)':         p.due,
+      'Amount Paid ($)': p.paid,
+      'Outstanding ($)': p.outstanding,
+      'Due Date':        s.payment_due_date || '—',
+      'Method':          p.monthly?.method || '—',
+      'Paid Date':       p.monthly?.paid_date || '—',
     }
   })
 
@@ -100,6 +123,7 @@ async function generatePaymentExcel() {
   const unpaid  = rows.filter(r => r['Status'] === 'Unpaid').length
   const partial = rows.filter(r => r['Status'] === 'Partial').length
   const totalCol = rows.reduce((s, r) => s + r['Amount Paid ($)'], 0)
+  const totalOut = rows.reduce((s, r) => s + r['Outstanding ($)'], 0)
 
   const ws = XLSX.utils.json_to_sheet([
     ...rows,
@@ -108,6 +132,7 @@ async function generatePaymentExcel() {
     { 'Student Name': 'Total Paid', 'Status': paid, 'Amount Paid ($)': `$${totalCol}` },
     { 'Student Name': 'Unpaid',     'Status': unpaid  },
     { 'Student Name': 'Partial',    'Status': partial },
+    { 'Student Name': 'Outstanding', 'Amount Paid ($)': `$${totalOut}` },
   ] as object[])
 
   const wb = XLSX.utils.book_new()
@@ -122,6 +147,7 @@ async function generateProgressPDF() {
   const autoTable = await getAutoTable()
   const students  = loadAllStudents()
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const allAttendance = await fetchAttendance()
 
   students.forEach((s, idx) => {
     if (idx > 0) doc.addPage()
@@ -142,7 +168,7 @@ async function generateProgressPDF() {
     })
 
     // Attendance summary
-    const att   = generateAttendance(s.id, s.attendance_rate)
+    const att   = allAttendance.filter(a => a.student_id === s.id)
     const rate  = att.length ? Math.round(((att.filter(a => a.status !== 'absent').length) / att.length) * 100) : 0
     const curY  = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable?.finalY ?? 120
 

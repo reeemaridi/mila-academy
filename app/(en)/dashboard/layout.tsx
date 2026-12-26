@@ -1,5 +1,6 @@
 'use client'
 
+import { lockScroll } from '@/lib/scroll-lock'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import Image from 'next/image'
@@ -422,9 +423,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // drag anywhere on the overlay moved the content underneath.
   useEffect(() => {
     if (!sidebarOpen) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previous }
+    return lockScroll()
   }, [sidebarOpen])
 
   async function handleLogout() {

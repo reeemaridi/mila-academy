@@ -6,7 +6,8 @@ import { type AcademyFilter } from '@/lib/auth'
 import { useSession, useSelectedAcademy } from '@/lib/use-session'
 import { fetchStudents, fetchTeams, type TeamRow } from './students/api'
 import type { StudentRow } from './students/data'
-import { loadAllSessions } from './attendance/data'
+import { fetchSessions, type SessionRecord } from './attendance/data'
+import { currentBillingMonth, monthLabel, fetchMonthPayments, studentMonth, monthTotals, type LedgerRow } from './payments/billing'
 import { loadAllMatches } from './matches/data'
 import {
   IconUsers,
@@ -155,7 +156,14 @@ export default function DashboardHome() {
     return () => { cancelled = true }
   }, [])
 
-  const sessions = useMemo(() => loadAllSessions(), [])
+  const [sessions, setSessions] = useState<SessionRecord[]>([])
+  useEffect(() => {
+    let cancelled = false
+    fetchSessions(id => teams.find(t => t.id === id)?.name ?? 'Team')
+      .then(list => { if (!cancelled) setSessions(list) })
+      .catch(() => { if (!cancelled) setSessions([]) })
+    return () => { cancelled = true }
+  }, [teams])
   const matches  = useMemo(() => loadAllMatches(), [])
 
   const academyStudents = useMemo(
@@ -163,16 +171,34 @@ export default function DashboardHome() {
     [students, selectedAcademy]
   )
 
+  // This month's money, from the payment ledger. Billing starts January 2027,
+  // so until then (and until payments are recorded) revenue and unpaid are 0.
+  const billingMonth = useMemo(() => currentBillingMonth(), [])
+  const [ledger, setLedger] = useState<LedgerRow[]>([])
+  useEffect(() => {
+    if (!isAdmin) return
+    let cancelled = false
+    fetchMonthPayments(billingMonth)
+      .then(rows => { if (!cancelled) setLedger(rows) })
+      .catch(() => { if (!cancelled) setLedger([]) })
+    return () => { cancelled = true }
+  }, [billingMonth, isAdmin])
+  const monthRows = useMemo(
+    () => academyStudents.map(s => studentMonth(s, ledger, billingMonth)),
+    [academyStudents, ledger, billingMonth]
+  )
+
   const statValues = useMemo(() => {
-    const revenue = academyStudents.filter(s => s.payment_status !== 'unpaid').reduce((sum, s) => sum + s.payment_amount, 0)
-    const unpaid  = academyStudents.filter(s => s.payment_status === 'unpaid').length
+    const totals = monthTotals(monthRows)
+    const revenue = totals.collected
+    const unpaid  = totals.unpaid
     return [
       String(academyStudents.length),
       coachCount === null ? '—' : String(coachCount),
       `$${revenue.toLocaleString()}`,
       String(unpaid),
     ]
-  }, [academyStudents, coachCount])
+  }, [academyStudents, coachCount, monthRows])
 
   const statCards = useMemo(() =>
     STAT_CARD_META.map((m, i) => ({ ...m, value: statValues[i] }))
@@ -182,11 +208,18 @@ export default function DashboardHome() {
 
   // Team academy lookup for the old localStorage-based team ids ('mfa-u17' etc.)
   // used by Attendance/Matches, distinct from the new Supabase team UUIDs.
-  const legacyTeamAcademy = (teamId: string): 'MFA' | 'MBA' | null => {
-    if (teamId.startsWith('mfa')) return 'MFA'
-    if (teamId.startsWith('mba')) return 'MBA'
-    return null
-  }
+  // Real team ids are UUIDs, so look the academy up from the teams list; the
+  // id prefixes ('mfa-…') of the old demo data are kept as a fallback.
+  const legacyTeamAcademy = useMemo(() => {
+    const byId = new Map(teams.map(t => [t.id, t.academy]))
+    return (teamId: string): 'MFA' | 'MBA' | null => {
+      const real = byId.get(teamId)
+      if (real) return real
+      if (teamId.startsWith('mfa')) return 'MFA'
+      if (teamId.startsWith('mba')) return 'MBA'
+      return null
+    }
+  }, [teams])
 
   const recentAttendance = useMemo(() => {
     const filtered = selectedAcademy === 'Both'
@@ -199,7 +232,7 @@ export default function DashboardHome() {
       const rate    = vals.length > 0 ? Math.round((vals.filter(v => v !== 'absent').length / vals.length) * 100) : 0
       return { date: s.date, team: s.team_name, present, absent, rate }
     })
-  }, [sessions, selectedAcademy])
+  }, [sessions, selectedAcademy, legacyTeamAcademy])
 
   const upcomingMatches = useMemo(() => {
     const filtered = matches.filter(m => m.status === 'upcoming' && (
@@ -212,26 +245,28 @@ export default function DashboardHome() {
         team: m.team_name, opponent: m.opponent, date: m.date, location: m.location,
         academy: legacyTeamAcademy(m.team_id) ?? 'MFA' as const,
       }))
-  }, [matches, selectedAcademy])
+  }, [matches, selectedAcademy, legacyTeamAcademy])
 
   const paymentBreakdown = useMemo(() => {
-    const total = academyStudents.length || 1
-    const paid    = academyStudents.filter(s => s.payment_status === 'paid').length
-    const unpaid  = academyStudents.filter(s => s.payment_status === 'unpaid').length
-    const partial = academyStudents.filter(s => s.payment_status === 'partial').length
+    const total = monthRows.length || 1
+    const paid    = monthRows.filter(r => r.status === 'paid').length
+    const partial = monthRows.filter(r => r.status === 'partial').length
+    const unpaid  = monthRows.length - paid - partial
     return {
       paidPct:    Math.round((paid    / total) * 100),
       unpaidPct:  Math.round((unpaid  / total) * 100),
       partialPct: Math.round((partial / total) * 100),
     }
-  }, [academyStudents])
+  }, [monthRows])
 
+  // Students who paid something this month, most recent first.
   const recentPayments = useMemo(() =>
-    [...academyStudents]
-      .filter(s => s.payment_due_date)
-      .sort((a, b) => (b.payment_due_date ?? '').localeCompare(a.payment_due_date ?? ''))
-      .slice(0, 5),
-    [academyStudents]
+    monthRows
+      .filter(r => r.paid > 0)
+      .sort((a, b) => (b.monthly?.paid_date ?? '').localeCompare(a.monthly?.paid_date ?? ''))
+      .slice(0, 5)
+      .map(r => ({ ...r.student, payment_status: r.status, payment_amount: r.paid })),
+    [monthRows]
   )
 
   const topRatedPlayers = useMemo(() =>
@@ -320,7 +355,7 @@ export default function DashboardHome() {
               {loading ? '—' : value}
             </p>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: 0, position: 'relative' }}>
-              {label}
+              {label}{/Revenue|Unpaid/.test(label) && <span style={{ display: 'block', fontSize: 11 }}>{monthLabel(billingMonth)}</span>}
             </p>
           </Card>
         ))}

@@ -13,6 +13,7 @@ import { fetchStudents, fetchTeams, createStudent, archiveStudent, deleteStudent
 import { useModal, modalOverlayProps } from '../hooks/useModal'
 import { ENQUIRY_PREFILL_KEY, type EnquiryPrefill } from './enquiry-prefill'
 import { confirmAction } from '../components/admin-ui'
+import { isValidEmail, normalizeEmail, EMAIL_RULES } from '@/lib/email'
 import { toast } from '../components/toast'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -316,6 +317,10 @@ function AddStudentModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (form.create_login && !isValidEmail(normalizeEmail(form.login_email))) {
+      setError(`That login email is not valid. ${EMAIL_RULES}`)
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -519,6 +524,9 @@ function AddStudentModal({
                 <SelectField label="Account for" value={form.login_role} onChange={v => setForm(p => ({ ...p, login_role: v as 'parent' | 'student' }))}
                   options={[{ value: 'parent', label: 'Parent / guardian' }, { value: 'student', label: 'The student' }]} />
                 <Field label="Login email *" value={form.login_email} onChange={set('login_email')} type="email" />
+                <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '-6px 0 0', lineHeight: 1.5 }}>
+                  {EMAIL_RULES} It must not already be used by another account (each parent, student, coach and admin needs their own).
+                </p>
               </>}
             </>}
           </div>

@@ -38,13 +38,9 @@ export function toPublic(u: UserRecord): PublicUser {
   return rest
 }
 
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase()
-}
-
-export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254
-}
+// One email rule for the forms and the server (see lib/email.ts).
+export { normalizeEmail, isValidEmail } from '@/lib/email'
+import { normalizeEmail } from '@/lib/email'
 
 export async function findUserByEmail(email: string): Promise<UserRecord | null> {
   const { data, error } = await getSupabaseAdmin()

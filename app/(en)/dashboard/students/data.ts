@@ -89,27 +89,14 @@ export const BASE_STUDENTS: StudentRow[] = []
 
 // ── History ───────────────────────────────────────────────────────────────────
 //
-// Attendance, ratings and payment history are not stored in the database yet,
-// so there is nothing to generate: these return no entries (nothing is made up).
-
-export function generateAttendance(_id: string, _rate: number): AttendanceEntry[] {
-  return []
-}
+// Attendance comes from the database (see ../attendance/data.ts) and billing
+// months and payments from the ledger (see ../payments/billing.ts). Ratings are
+// not stored in the database yet, so there is nothing to generate: this returns
+// no entries (nothing is made up).
 
 export function generateRatings(_id: string, _overallRating: number): RatingEntry[] {
   return []
 }
-
-// The billing periods the mock payment data covers. Exported so the Payments
-// screen and the Reports exports agree on which months exist and which one is
-// "current" — Reports used to hard-code the string 'June 2026', so every
-// exported report was labelled June no matter when it was run.
-export const PAYMENT_MONTHS = [
-  'January 2026','February 2026','March 2026','April 2026','May 2026','June 2026',
-] as const
-
-/** The most recent billing period in the data set. */
-export const CURRENT_PAYMENT_MONTH = PAYMENT_MONTHS[PAYMENT_MONTHS.length - 1]
 
 export function generatePayments(_id: string, _currentStatus: StudentRow['payment_status']): PaymentEntry[] {
   return []

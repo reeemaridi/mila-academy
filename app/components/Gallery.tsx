@@ -1,4 +1,5 @@
 'use client'
+import { lockScroll } from '@/lib/scroll-lock'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { GalleryPhoto } from '@/lib/site-data'
 import type { SiteContent } from '@/lib/content-schema'
@@ -31,12 +32,11 @@ export default function Gallery({ photos, content, lang = 'en' }: { photos: Gall
 
   // The page kept scrolling underneath the open lightbox — very obvious on a
   // phone, where the backdrop fills the screen and a stray drag moves the page.
+  const lightboxOpen = lightboxIdx !== null
   useEffect(() => {
-    if (lightboxIdx === null) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previous }
-  }, [lightboxIdx])
+    if (!lightboxOpen) return
+    return lockScroll()
+  }, [lightboxOpen])
 
   // Keyboard navigation for lightbox
   useEffect(() => {
@@ -49,12 +49,6 @@ export default function Gallery({ photos, content, lang = 'en' }: { photos: Gall
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lightboxIdx, displayed.length])
-
-  // Lock scroll when lightbox is open
-  useEffect(() => {
-    document.body.style.overflow = lightboxIdx !== null ? 'hidden' : ''
-    return () => { document.body.style.overflow = '' }
-  }, [lightboxIdx])
 
   // Clear a pending fade on unmount so it can't fire against a gone component.
   const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)

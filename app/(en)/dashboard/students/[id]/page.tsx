@@ -8,9 +8,10 @@ import {
   IconCheck, IconActivity, IconCreditCard, IconNotes, IconMedicalCross, IconFolder,
 } from '@tabler/icons-react'
 import {
-  generateAttendance, generateRatings, generatePayments,
-  type StudentRow, type RatingEntry, type PaymentEntry,
+  generateRatings, generatePayments,
+  type StudentRow, type RatingEntry, type PaymentEntry, type AttendanceEntry,
 } from '../data'
+import { fetchAttendance } from '../../attendance/data'
 import { useSession } from '@/lib/use-session'
 import { fetchStudent, fetchTeams, updateStudent, type TeamRow } from '../api'
 import { toast } from '../../components/toast'
@@ -480,7 +481,16 @@ function RatingsTab({ student }: { student: StudentRow }) {
 }
 
 function AttendanceTab({ student }: { student: StudentRow }) {
-  const sessions = generateAttendance(student.id, student.attendance_rate)
+  // From the database (the Attendance screen saves there), oldest first.
+  const [loaded, setLoaded] = useState<{ id: string; list: AttendanceEntry[] } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetchAttendance({ studentId: student.id })
+      .then(rows => { if (!cancelled) setLoaded({ id: student.id, list: rows.map(r => ({ date: r.session_date, status: r.status })).reverse() }) })
+      .catch(() => { if (!cancelled) setLoaded({ id: student.id, list: [] }) })
+    return () => { cancelled = true }
+  }, [student.id])
+  const sessions = loaded?.id === student.id ? loaded.list : []
   const present  = sessions.filter(s => s.status === 'present').length
   const late     = sessions.filter(s => s.status === 'late').length
   const absent   = sessions.filter(s => s.status === 'absent').length

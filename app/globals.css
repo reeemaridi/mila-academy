@@ -393,6 +393,14 @@ html {
 [role="dialog"] > div {
   overscroll-behavior: contain;
 }
+/* A dashboard dialog taller than the screen (a phone, or a laptop with the
+   on-screen keyboard open) was centred and cut off at both ends, so its top
+   and its Save / Confirm button could not be reached. Cap it to the screen and
+   let it scroll inside. */
+#dash-main [role="dialog"][aria-modal="true"] > div {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
 
 /* ── Arabic pages (right-to-left) ────────────────────────────────────────────
    The Arabic root layout puts "lang-ar" on <html>.

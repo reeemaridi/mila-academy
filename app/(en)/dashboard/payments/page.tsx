@@ -5,27 +5,35 @@ import {
   IconCheck, IconX, IconFilter, IconChevronDown, IconCalendar,
 } from '@tabler/icons-react'
 import { useRequireAccess } from '../hooks/useRequireAccess'
-import { useSelectedAcademy, useSession } from '@/lib/use-session'
+import { useSelectedAcademy } from '@/lib/use-session'
 import { toast } from '../components/toast'
 import { useModal, modalOverlayProps } from '../hooks/useModal'
 import { useRoster } from '../hooks/useRoster'
 import {
-  TEAMS, loadAllStudents, generatePayments, teamName,
+  TEAMS, loadAllStudents, teamName,
   type StudentRow, type PaymentEntry,
-  PAYMENT_MONTHS, CURRENT_PAYMENT_MONTH,
 } from '../students/data'
+import {
+  billingMonths, currentBillingMonth, monthLabel, fetchMonthPayments, fetchAllPayments,
+  recordPayment, updatePayment, studentMonth, monthTotals,
+  type LedgerRow, type StudentMonth, type PayMethod,
+} from './billing'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-interface PaymentUpdate extends Partial<PaymentEntry> { notes?: string }
-interface PaymentOverride { [key: string]: PaymentUpdate }
+interface PaymentUpdate { amount: number; paid_date: string; method: PayMethod; notes: string }
 
-interface HistoryEntry extends PaymentEntry {
+interface HistoryEntry {
+  id: string
   student_id: string
   student_name: string
   team_name: string
   academy: 'MFA' | 'MBA'
-  recorded_by: string
+  month: string
+  amount: number
+  status: LedgerRow['status']
+  paid_date: string
+  method: string
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -46,16 +54,19 @@ function acColor(teamId: string) {
   return TEAMS.find(t => t.id === teamId)?.academy === 'MBA' ? '#f97316' : '#16a34a'
 }
 
-function ovKey(sid: string, month: string) { return `${sid}__${month}` }
-
-function paymentForMonth(student: StudentRow, month: string, overrides: PaymentOverride): PaymentEntry {
-  const base = generatePayments(student.id, student.payment_status).find(p => p.month === month)
-    ?? { id: `x-${student.id}`, month, amount: 150, status: 'unpaid' as const, paid_date: '', method: '' as const }
-  const ov = overrides[ovKey(student.id, month)]
-  return ov ? { ...base, ...ov as Partial<PaymentEntry> } : base
+/** The receipt / export shape for one student's month. */
+function receiptEntry(r: StudentMonth, month: string): PaymentEntry {
+  return {
+    id: r.monthly?.id ?? `${r.student.id}-${month}`,
+    month: monthLabel(month),
+    amount: r.paid,
+    status: r.status,
+    paid_date: r.monthly?.paid_date ?? r.sessions.find(x => x.paid_date)?.paid_date ?? '',
+    method: (r.monthly?.method ?? r.sessions.find(x => x.method)?.method ?? '') as PaymentEntry['method'],
+  }
 }
 
-function sendWhatsApp(student: StudentRow, month: string) {
+function sendWhatsApp(student: StudentRow, month: string, due: number) {
   // Without a number this opens https://wa.me/?text=... — a WhatsApp error page
   // with the message lost. Tell the user what's missing instead.
   if (!student.parent_whatsapp) {
@@ -63,7 +74,7 @@ function sendWhatsApp(student: StudentRow, month: string) {
     return
   }
   const text = encodeURIComponent(
-    `Dear ${student.parent_name}, this is a friendly reminder that ${student.name}'s monthly fee of $150 for ${month} is due on ${student.payment_due_date}. Please arrange payment at your earliest convenience.\n\nThank you,\nMila Academy`
+    `Dear ${student.parent_name}, this is a friendly reminder that ${student.name}'s fee${due > 0 ? ` of $${due}` : ''} for ${month} is due${student.payment_due_date ? ` on ${student.payment_due_date}` : ''}. Please arrange payment at your earliest convenience.\n\nThank you,\nMila Academy`
   )
   window.open(`https://wa.me/${student.parent_whatsapp}?text=${text}`, '_blank')
 }
@@ -92,7 +103,7 @@ async function generateReceipt(student: StudentRow, payment: PaymentEntry) {
   doc.line(20, 64, W - 20, 64)
 
   // — Receipt meta
-  const receiptNo = `MLA-${student.id.padStart(4, '0')}-${Date.now().toString().slice(-5)}`
+  const receiptNo = `MLA-${student.id.slice(0, 8).toUpperCase()}-${Date.now().toString().slice(-5)}`
   const issueDate = payment.paid_date || new Date().toISOString().split('T')[0]
 
   doc.setFontSize(10); doc.setFont('helvetica', 'normal'); doc.setTextColor(80, 80, 80)
@@ -155,23 +166,29 @@ async function generateReceipt(student: StudentRow, payment: PaymentEntry) {
   doc.save(`Receipt_${student.name.replace(/\s+/g, '_')}_${payment.month.replace(/\s+/g, '_')}.pdf`)
 }
 
-async function exportToExcel(rows: Array<{ student: StudentRow; payment: PaymentEntry }>, month: string) {
+async function exportToExcel(rows: StudentMonth[], month: string) {
   const XLSX = await import('xlsx')
-  const data = rows.map(r => ({
-    'Student Name':   r.student.name,
-    'Team':           teamName(r.student.team_id),
-    'Academy':        r.student.academy,
-    'Month':          month,
-    'Status':         r.payment.status.charAt(0).toUpperCase() + r.payment.status.slice(1),
-    'Amount Paid ($)': r.payment.status !== 'unpaid' ? r.payment.amount : 0,
-    'Due Date':       r.student.payment_due_date,
-    'Paid Date':      r.payment.paid_date || '—',
-    'Method':         r.payment.method || '—',
-  }))
+  const label = monthLabel(month)
+  const data = rows.map(r => {
+    const e = receiptEntry(r, month)
+    return {
+      'Student Name':    r.student.name,
+      'Team':            teamName(r.student.team_id),
+      'Academy':         r.student.academy,
+      'Month':           label,
+      'Status':          r.status.charAt(0).toUpperCase() + r.status.slice(1),
+      'Fee ($)':         r.due,
+      'Amount Paid ($)': r.paid,
+      'Outstanding ($)': r.outstanding,
+      'Due Date':        r.student.payment_due_date || '—',
+      'Paid Date':       e.paid_date || '—',
+      'Method':          e.method || '—',
+    }
+  })
   const ws = XLSX.utils.json_to_sheet(data)
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, 'Payments')
-  XLSX.writeFile(wb, `Mila_Payments_${month.replace(/\s+/g, '_')}.xlsx`)
+  XLSX.writeFile(wb, `Mila_Payments_${label.replace(/\s+/g, '_')}.xlsx`)
 }
 
 // ── Shared UI pieces ───────────────────────────────────────────────────────────
@@ -199,18 +216,19 @@ const LBL: React.CSSProperties = { color: 'var(--text-secondary)', fontSize: 11,
 // ── Mark Paid Modal ───────────────────────────────────────────────────────────
 
 function MarkPaidModal({
-  student, month, current, onSave, onClose,
+  student, month, current, saving, onSave, onClose,
 }: {
   student: StudentRow
   month: string
-  current: PaymentEntry
+  current: StudentMonth
+  saving: boolean
   onSave: (u: PaymentUpdate) => void
   onClose: () => void
 }) {
-  const [amount,    setAmount]    = useState(String(current.amount))
+  const [amount,    setAmount]    = useState(String(current.due || current.paid || ''))
   const [paidDate,  setPaidDate]  = useState(new Date().toISOString().split('T')[0])
-  const [method,    setMethod]    = useState<PaymentEntry['method']>(current.method || 'cash')
-  const [notes,     setNotes]     = useState('')
+  const [method,    setMethod]    = useState<PayMethod>(current.monthly?.method || 'cash')
+  const [notes,     setNotes]     = useState(current.monthly?.notes ?? '')
 
   useModal(onClose)
 
@@ -225,15 +243,18 @@ function MarkPaidModal({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 22 }}>
           <div>
             <h2 style={{ color: 'var(--text-primary)', fontSize: 17, fontWeight: 700, margin: '0 0 2px' }}>Mark as Paid</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: 12, margin: 0 }}>{student.name} · {month}</p>
+            <p style={{ color: 'var(--text-muted)', fontSize: 12, margin: 0 }}>{student.name} · {monthLabel(month)}</p>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><IconX size={20} /></button>
         </div>
 
         <div style={{ display: 'grid', gap: 14 }}>
           <div>
-            <label style={LBL}>AMOUNT ($)</label>
-            <input type="number" style={FIELD} value={amount} onChange={e => setAmount(e.target.value)} />
+            <label style={LBL}>AMOUNT RECEIVED FOR THE MONTH ($)</label>
+            <input type="number" min={0} style={FIELD} value={amount} onChange={e => setAmount(e.target.value)} />
+            <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '5px 0 0' }}>
+              {current.due > 0 ? `Monthly fee: $${current.due}. Less than that is saved as a partial payment.` : 'No monthly fee is set on this student. You can set one on their profile.'}
+            </p>
           </div>
           <div>
             <label style={LBL}>DATE PAID</label>
@@ -241,7 +262,7 @@ function MarkPaidModal({
           </div>
           <div>
             <label style={LBL}>PAYMENT METHOD</label>
-            <select style={SEL} value={method} onChange={e => setMethod(e.target.value as PaymentEntry['method'])}>
+            <select style={SEL} value={method} onChange={e => setMethod(e.target.value as PayMethod)}>
               <option value="cash">Cash</option>
               <option value="bank">Bank Transfer</option>
               <option value="whatsapp">WhatsApp Pay</option>
@@ -252,10 +273,16 @@ function MarkPaidModal({
             <textarea rows={2} style={{ ...FIELD, resize: 'vertical' }} value={notes} onChange={e => setNotes(e.target.value)} placeholder="e.g. Paid via family member…" />
           </div>
           <button
-            onClick={() => onSave({ status: 'paid', amount: Number(amount) || 150, paid_date: paidDate, method, notes })}
-            style={{ width: '100%', padding: '12px 0', borderRadius: 10, fontSize: 14, fontWeight: 700, backgroundColor: '#16a34a', color: '#fff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+            disabled={saving}
+            onClick={() => {
+              const n = Number(amount)
+              if (amount.trim() === '' || !Number.isFinite(n) || n <= 0) { toast('Enter the amount received (more than 0).', 'error'); return }
+              if (!paidDate) { toast('Pick the date it was paid.', 'error'); return }
+              onSave({ amount: n, paid_date: paidDate, method, notes: notes.trim() })
+            }}
+            style={{ width: '100%', padding: '12px 0', borderRadius: 10, fontSize: 14, fontWeight: 700, backgroundColor: '#16a34a', color: '#fff', border: 'none', cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.7 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
           >
-            <IconCheck size={15} /> Confirm Payment
+            <IconCheck size={15} /> {saving ? 'Saving…' : 'Confirm Payment'}
           </button>
         </div>
       </div>
@@ -270,19 +297,25 @@ export default function PaymentsPage() {
   const rosterVersion = useRoster()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const students = useMemo<StudentRow[]>(() => loadAllStudents(), [rosterVersion])
-  const [overrides,     setOverrides]     = useState<PaymentOverride>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('mila_payment_overrides') ?? '{}')
-    } catch {
-      return {}
-    }
-  })
-  const { user: session } = useSession()
   const selectedAcademy = useSelectedAcademy()
-  // From the session store rather than a raw localStorage read in a useState
-  // initialiser, which ran on the server and always froze this to 'Admin'.
-  const recordedBy = session?.name ?? 'Admin'
-  const [selectedMonth, setSelectedMonth] = useState<string>(CURRENT_PAYMENT_MONTH)
+  // Billing starts January 2027; the list always covers the whole year.
+  const months = useMemo(() => billingMonths(), [])
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentBillingMonth())
+
+  // The month's records and the full history, from the database.
+  const [ledger, setLedger] = useState<{ month: string; rows: LedgerRow[] } | null>(null)
+  const [allRecords, setAllRecords] = useState<LedgerRow[]>([])
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([fetchMonthPayments(selectedMonth), fetchAllPayments()])
+      .then(([rows, all]) => { if (!cancelled) { setLedger({ month: selectedMonth, rows }); setAllRecords(all); setLoadError('') } })
+      .catch(err => { if (!cancelled) setLoadError(err instanceof Error ? err.message : 'Could not load payments') })
+    return () => { cancelled = true }
+  }, [selectedMonth, reloadKey])
+  const monthRows = useMemo(() => (ledger?.month === selectedMonth ? ledger.rows : []), [ledger, selectedMonth])
 
   // Filters. The academy filter follows the sidebar switcher unless the user
   // picks something else here; it used to be seeded from localStorage in the
@@ -306,62 +339,76 @@ export default function PaymentsPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
 
   // Modals / UI
-  const [markPaidTarget, setMarkPaidTarget] = useState<StudentRow | null>(null)
+  const [markPaidTarget, setMarkPaidTarget] = useState<StudentMonth | null>(null)
   const [histOpen,       setHistOpen]       = useState(true)
 
-  function persist(next: PaymentOverride) {
-    setOverrides(next)
-    try { localStorage.setItem('mila_payment_overrides', JSON.stringify(next)) } catch {}
+  async function savePayment(target: StudentMonth, u: PaymentUpdate) {
+    setSaving(true)
+    const status = target.due > 0 && u.amount < target.due ? 'partial' : 'paid'
+    try {
+      if (target.monthly) {
+        await updatePayment(target.monthly.id, { amount: u.amount, status, paid_date: u.paid_date, method: u.method, notes: u.notes })
+      } else {
+        await recordPayment({
+          student_id: target.student.id, period_type: 'monthly', period_label: selectedMonth,
+          amount: u.amount, status, paid_date: u.paid_date, method: u.method, notes: u.notes,
+        })
+      }
+      toast(status === 'paid' ? `Payment saved for ${target.student.name}` : `Partial payment saved for ${target.student.name}`, 'success')
+      setMarkPaidTarget(null)
+      setReloadKey(k => k + 1)
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save the payment', 'error')
+    } finally {
+      setSaving(false)
+    }
   }
 
   // ── Derived ─────────────────────────────────────────────────────────────────
   const allRows = useMemo(() =>
-    students.map(s => ({ student: s, payment: paymentForMonth(s, selectedMonth, overrides) })),
-    [students, selectedMonth, overrides]
+    students.map(s => studentMonth(s, monthRows, selectedMonth)),
+    [students, monthRows, selectedMonth]
+  )
+
+  // The cards follow the academy filter, like the table does.
+  const academyRows = useMemo(
+    () => allRows.filter(r => fAcademy === 'All' || r.student.academy === fAcademy),
+    [allRows, fAcademy]
   )
 
   const filteredRows = useMemo(() => {
-    let r = allRows.filter(({ student, payment }) => {
-      if (fAcademy !== 'All' && student.academy !== fAcademy) return false
-      if (fTeam    !== 'All' && student.team_id !== fTeam)    return false
-      if (fStatus  !== 'All' && payment.status  !== fStatus)  return false
+    let r = academyRows.filter(row => {
+      if (fTeam    !== 'All' && row.student.team_id !== fTeam) return false
+      if (fStatus  !== 'All' && row.status !== fStatus)       return false
       return true
     })
     r = [...r].sort((a, b) => {
       let c = 0
       if (sortCol === 'name')   c = a.student.name.localeCompare(b.student.name)
-      if (sortCol === 'status') c = a.payment.status.localeCompare(b.payment.status)
-      if (sortCol === 'amount') c = a.payment.amount - b.payment.amount
+      if (sortCol === 'status') c = a.status.localeCompare(b.status)
+      if (sortCol === 'amount') c = a.paid - b.paid
       return sortDir === 'asc' ? c : -c
     })
     return r
-  }, [allRows, fAcademy, fTeam, fStatus, sortCol, sortDir])
+  }, [academyRows, fTeam, fStatus, sortCol, sortDir])
 
-  const stats = useMemo(() => {
-    const paid    = allRows.filter(r => r.payment.status === 'paid')
-    const partial = allRows.filter(r => r.payment.status === 'partial')
-    const unpaid  = allRows.filter(r => r.payment.status === 'unpaid')
-    return {
-      collected:  paid.reduce((s, r) => s + r.payment.amount, 0) + partial.reduce((s, r) => s + r.payment.amount, 0),
-      outstanding: unpaid.reduce((s) => s + 150, 0) + partial.reduce((s, r) => s + (150 - r.payment.amount), 0),
-      paid:    paid.length,
-      unpaid:  unpaid.length,
-    }
-  }, [allRows])
+  const stats = useMemo(() => monthTotals(academyRows), [academyRows])
 
   const history = useMemo<HistoryEntry[]>(() => {
+    const byId = new Map(students.map(s => [s.id, s]))
     const out: HistoryEntry[] = []
-    students.forEach(s => {
-      generatePayments(s.id, s.payment_status).forEach(p => {
-        const ov = overrides[ovKey(s.id, p.month)]
-        const merged: PaymentEntry = ov ? { ...p, ...(ov as Partial<PaymentEntry>) } : p
-        if (merged.status !== 'unpaid' && merged.paid_date) {
-          out.push({ ...merged, student_id: s.id, student_name: s.name, team_name: teamName(s.team_id), academy: s.academy, recorded_by: recordedBy })
-        }
+    for (const p of allRecords) {
+      const s = byId.get(p.student_id)
+      if (!s || p.status === 'unpaid') continue
+      if (fAcademy !== 'All' && s.academy !== fAcademy) continue
+      out.push({
+        id: p.id, student_id: s.id, student_name: s.name, team_name: teamName(s.team_id), academy: s.academy,
+        month: monthLabel(p.period_label.slice(0, 7)) + (p.period_type === 'per_session' ? ` · session ${p.period_label}` : ''),
+        amount: Number(p.amount) || 0, status: p.status, paid_date: p.paid_date ?? '', method: p.method ?? '',
       })
-    })
+    }
     return out.sort((a, b) => b.paid_date.localeCompare(a.paid_date))
-  }, [students, overrides, recordedBy])
+  }, [students, allRecords, fAcademy])
 
   // ── Sort helpers ─────────────────────────────────────────────────────────────
   function clickSort(col: typeof sortCol) {
@@ -408,8 +455,8 @@ export default function PaymentsPage() {
       {/* ── Stat cards ───────────────────────────────────────────────────── */}
       <div className="pay-stats" style={{ marginBottom: 24 }}>
         {[
-          { label: 'Collected',    sub: selectedMonth,  val: `$${stats.collected}`,  icon: '💰', color: '#16a34a', bg: 'rgba(22,163,74,0.12)'  },
-          { label: 'Outstanding',  sub: selectedMonth,  val: `$${stats.outstanding}`, icon: '⏳', color: '#ef4444', bg: 'rgba(239,68,68,0.12)'  },
+          { label: 'Collected',    sub: monthLabel(selectedMonth),  val: `$${stats.collected.toLocaleString()}`,  icon: '💰', color: '#16a34a', bg: 'rgba(22,163,74,0.12)'  },
+          { label: 'Outstanding',  sub: monthLabel(selectedMonth),  val: `$${stats.outstanding.toLocaleString()}`, icon: '⏳', color: '#ef4444', bg: 'rgba(239,68,68,0.12)'  },
           { label: 'Fully Paid',   sub: 'students',     val: stats.paid,              icon: '✅', color: '#16a34a', bg: 'rgba(22,163,74,0.12)'  },
           { label: 'Unpaid',       sub: 'students',     val: stats.unpaid,            icon: '⚠️',  color: '#f5c518', bg: 'rgba(245,197,24,0.12)' },
         ].map(s => (
@@ -434,8 +481,8 @@ export default function PaymentsPage() {
           </span>
 
           {/* Month selector */}
-          <select value={selectedMonth} onChange={e => setSelectedMonth(e.target.value)} style={filterSel}>
-            {PAYMENT_MONTHS.map(m => <option key={m} value={m}>{m}</option>)}
+          <select value={selectedMonth} onChange={e => setSelectedMonth(e.target.value)} style={filterSel} aria-label="Month">
+            {months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
           </select>
 
           {/* Academy */}
@@ -482,8 +529,9 @@ export default function PaymentsPage() {
         <div style={{ padding: '16px 20px 12px', borderBottom: '1px solid var(--border)' }}>
           <h2 style={{ color: 'var(--text-primary)', fontSize: 15, fontWeight: 700, margin: 0 }}>
             {filteredRows.length} students
-            <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 13, marginLeft: 8 }}>— {selectedMonth}</span>
+            <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 13, marginLeft: 8 }}>— {monthLabel(selectedMonth)}</span>
           </h2>
+          {loadError && <p style={{ color: '#ef4444', fontSize: 12, margin: '6px 0 0' }}>Could not load payments: {loadError}</p>}
         </div>
 
         <div style={{ overflowX: 'auto' }}>
@@ -498,8 +546,9 @@ export default function PaymentsPage() {
               </tr>
             </thead>
             <tbody>
-              {filteredRows.map(({ student, payment }) => {
-                const cfg = STATUS_CFG[payment.status]
+              {filteredRows.map(row => {
+                const { student } = row
+                const cfg = STATUS_CFG[row.status]
                 const col = acColor(student.team_id)
                 return (
                   <tr key={student.id} className="pay-tr">
@@ -537,30 +586,36 @@ export default function PaymentsPage() {
 
                     {/* Amount */}
                     <td style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-                      <span style={{ color: payment.status !== 'unpaid' ? 'var(--text-primary)' : 'var(--text-muted)', fontSize: 13, fontWeight: 600 }}>
-                        {payment.status === 'unpaid' ? '—' : `$${payment.amount}`}
+                      <span style={{ color: row.paid > 0 ? 'var(--text-primary)' : 'var(--text-muted)', fontSize: 13, fontWeight: 600 }}>
+                        {row.paid > 0 ? `$${row.paid}` : '—'}
+                        {row.due > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> / ${row.due}</span>}
                       </span>
                     </td>
 
                     {/* Due date */}
                     <td style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-                      <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{student.payment_due_date}</span>
+                      <span style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{student.payment_due_date || '—'}</span>
                     </td>
 
                     {/* Actions */}
                     <td style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
-                        {authUser?.role === 'admin' && payment.status !== 'paid' && (
-                          <button onClick={() => setMarkPaidTarget(student)} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(22,163,74,0.12)', border: '0.5px solid rgba(22,163,74,0.3)', color: '#16a34a', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                        {authUser?.role === 'admin' && row.status !== 'paid' && student.payment_type !== 'per_session' && (
+                          <button onClick={() => setMarkPaidTarget(row)} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(22,163,74,0.12)', border: '0.5px solid rgba(22,163,74,0.3)', color: '#16a34a', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                             <IconCheck size={12} /> Mark Paid
                           </button>
                         )}
-                        {payment.status === 'paid' && (
-                          <button onClick={() => { generateReceipt(student, payment).catch(() => toast('Could not build the receipt PDF', 'error')) }} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(245,197,24,0.1)', border: '0.5px solid rgba(245,197,24,0.3)', color: '#f5c518', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                        {authUser?.role === 'admin' && student.payment_type === 'per_session' && (
+                          <a href={`/dashboard/students/${student.id}`} style={{ display: 'flex', alignItems: 'center', gap: 4, border: '0.5px solid var(--border)', color: 'var(--text-secondary)', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, whiteSpace: 'nowrap', textDecoration: 'none' }}>
+                            Per session
+                          </a>
+                        )}
+                        {row.paid > 0 && (
+                          <button onClick={() => { generateReceipt(student, receiptEntry(row, selectedMonth)).catch(() => toast('Could not build the receipt PDF', 'error')) }} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(245,197,24,0.1)', border: '0.5px solid rgba(245,197,24,0.3)', color: '#f5c518', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                             🧾 Receipt
                           </button>
                         )}
-                        {authUser?.role === 'admin' && <button onClick={() => sendWhatsApp(student, selectedMonth)} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(37,211,102,0.1)', border: '0.5px solid rgba(37,211,102,0.25)', color: '#25D366', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                        {authUser?.role === 'admin' && row.outstanding > 0 && <button onClick={() => sendWhatsApp(student, monthLabel(selectedMonth), row.outstanding)} style={{ display: 'flex', alignItems: 'center', gap: 4, backgroundColor: 'rgba(37,211,102,0.1)', border: '0.5px solid rgba(37,211,102,0.25)', color: '#25D366', fontSize: 11, fontWeight: 700, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                           💬 Remind
                         </button>}
                       </div>
@@ -604,7 +659,7 @@ export default function PaymentsPage() {
                   const col = entry.academy === 'MBA' ? '#f97316' : '#16a34a'
                   const cfg = STATUS_CFG[entry.status]
                   return (
-                    <div key={`${entry.student_id}-${entry.month}`} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '13px 0', borderTop: i > 0 ? '1px solid var(--border)' : 'none' }}>
+                    <div key={entry.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '13px 0', borderTop: i > 0 ? '1px solid var(--border)' : 'none' }}>
                       {/* Timeline dot + line */}
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 14, flexShrink: 0 }}>
                         <div style={{ width: 10, height: 10, borderRadius: '50%', backgroundColor: cfg.color, border: `2px solid ${cfg.bg}`, flexShrink: 0 }} />
@@ -629,7 +684,6 @@ export default function PaymentsPage() {
                           </div>
                           <div style={{ textAlign: 'right' }}>
                             <p style={{ color: 'var(--text-secondary)', fontSize: 12, margin: '0 0 1px' }}>{entry.paid_date}</p>
-                            <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: 0 }}>by {entry.recorded_by}</p>
                           </div>
                           <span style={{ backgroundColor: cfg.bg, color: cfg.color, fontSize: 10, fontWeight: 700, padding: '3px 9px', borderRadius: 20 }}>
                             {cfg.label}
@@ -646,14 +700,11 @@ export default function PaymentsPage() {
       {/* ── Mark Paid Modal ───────────────────────────────────────────────── */}
       {markPaidTarget && (
         <MarkPaidModal
-          student={markPaidTarget}
+          student={markPaidTarget.student}
           month={selectedMonth}
-          current={paymentForMonth(markPaidTarget, selectedMonth, overrides)}
-          onSave={update => {
-            const next = { ...overrides, [ovKey(markPaidTarget.id, selectedMonth)]: update }
-            persist(next)
-            setMarkPaidTarget(null)
-          }}
+          current={markPaidTarget}
+          saving={saving}
+          onSave={update => { void savePayment(markPaidTarget, update) }}
           onClose={() => setMarkPaidTarget(null)}
         />
       )}
