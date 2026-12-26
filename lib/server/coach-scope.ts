@@ -6,7 +6,8 @@ import type { ApiSession } from '@/lib/api-auth'
 //
 // The coach's profile (the `coaches` row with the same email as their sign-in)
 // lists their teams, and that list is the source of truth, so an administrator
-// changes a coach's teams in one place. Without a matching profile the single
+// changes a coach's teams in one place (matched by email, or else by exact
+// name). Without a matching profile the single
 // team on the account is used. A coach with no teams sees no players at all:
 // access never widens to a whole academy, and an archived profile means no
 // teams.
@@ -28,13 +29,20 @@ export async function coachTeamIds(session: ApiSession): Promise<string[]> {
   const hit = cache.get(email)
   if (hit && Date.now() - hit.at < TTL_MS) return hit.ids
 
-  const { data } = await getSupabaseAdmin()
+  const escape = (v: string) => v.replace(/[\\%_]/g, c => `\\${c}`)
+  const lookup = (column: 'email' | 'name', value: string) => getSupabaseAdmin()
     .from('coaches')
     .select('team_ids, archived_at')
-    .ilike('email', email.replace(/[\\%_]/g, c => `\\${c}`))
+    .ilike(column, escape(value))
     .order('archived_at', { ascending: false, nullsFirst: true })
     .limit(1)
     .maybeSingle()
+  // Matched by email; failing that, by the exact name an administrator gave
+  // both the sign-in and the coach profile (some profiles carry a different
+  // email from the one the coach signs in with).
+  let { data } = await lookup('email', email)
+  const name = session.user.name?.trim()
+  if (!data && name) ({ data } = await lookup('name', name))
   let ids: string[]
   if (data) ids = data.archived_at ? [] : ((data.team_ids as string[] | null) ?? [])
   else ids = session.teamId ? [session.teamId] : []
