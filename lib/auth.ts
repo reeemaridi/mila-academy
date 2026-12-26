@@ -5,7 +5,7 @@ import { notifySessionChanged } from './session-events'
 export type Academy       = 'MFA' | 'MBA'
 export type AcademyFilter = 'MFA' | 'MBA' | 'Both'
 export type Role          = 'admin' | 'coach' | 'parent' | 'student'
-export type Resource      = 'students' | 'attendance' | 'matches' | 'coaches' | 'teams' | 'payments' | 'ratings' | 'reports' | 'settings' | 'website' | 'users'
+export type Resource      = 'students' | 'attendance' | 'matches' | 'coaches' | 'teams' | 'payments' | 'ratings' | 'reports' | 'settings' | 'website' | 'users' | 'schedule'
 export type Action        = 'view' | 'edit' | 'create' | 'delete'
 
 /**
@@ -180,6 +180,7 @@ export function hasAccess(resource: Resource, action: Action, user: SessionUser)
       if (resource === 'ratings')    return action === 'view'
       if (resource === 'matches')    return action === 'view'
       if (resource === 'payments')   return action === 'view'
+      if (resource === 'schedule')   return action === 'view'
       return false
 
     case 'student':
@@ -188,6 +189,7 @@ export function hasAccess(resource: Resource, action: Action, user: SessionUser)
       if (resource === 'attendance') return action === 'view'
       if (resource === 'ratings')    return action === 'view'
       if (resource === 'matches')    return action === 'view'
+      if (resource === 'schedule')   return action === 'view'
       return false
 
     default:
