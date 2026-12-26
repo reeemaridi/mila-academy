@@ -12,6 +12,7 @@ import { hasAccess } from '@/lib/auth'
 import { useSession, useSelectedAcademy, useHydrated } from '@/lib/use-session'
 import { useRequireAccess } from '../hooks/useRequireAccess'
 import { fetchSessions, saveSession, type Status, type SessionRecord } from './data'
+import { todayInLebanon } from '@/lib/local-date'
 
 // ── Status config ─────────────────────────────────────────────────────────────
 
@@ -40,7 +41,7 @@ function sessionCounts(records: Record<string, Status>) {
 }
 
 function isoToday() {
-  return new Date().toISOString().split('T')[0]
+  return todayInLebanon()
 }
 
 function initials(name: string) {
