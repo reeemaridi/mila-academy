@@ -136,7 +136,11 @@ export default function AttendancePage() {
 
   const [dateOverride, setDate] = useState<string | null>(null)
   const date = dateOverride ?? (hydrated ? isoToday() : '')
-  const [statusMap,   setStatusMap]   = useState<Record<string, Status>>({})
+  // Changes made on the sheet, tagged with the team+day they belong to. Until
+  // someone changes something, the sheet shows what is already saved for that
+  // team and day (see statusMap below), so reopening it later, or a coach whose
+  // team is picked for them, never starts from a blank all-present sheet.
+  const [edits, setEdits] = useState<{ key: string; map: Record<string, Status> }>({ key: '', map: {} })
   const [toast,       setToast]       = useState('')
   const [toastKind,   setToastKind]   = useState<'success' | 'error' | 'info'>('success')
   const coachName = session?.name ?? 'Coach'
@@ -163,7 +167,7 @@ export default function AttendancePage() {
   if (lastAcademy !== selectedAcademy) {
     setLastAcademy(selectedAcademy)
     setTeamId(null)
-    setStatusMap({})
+    setEdits({ key: '', map: {} })
   }
 
   // ── History state ────────────────────────────────────────────────────────
@@ -205,29 +209,33 @@ export default function AttendancePage() {
     setToast(message)
   }
 
-  // Loads the already-recorded session for this team+date if one exists, instead
-  // of silently defaulting to all-present and discarding what a coach already entered.
-  function loadOrInitStatusMap(id: string, forDate: string) {
-    if (!id) { setStatusMap({}); return }
-    const existing = allSessions.find(s => s.team_id === id && s.date === forDate)
-    if (existing) {
-      setStatusMap({ ...existing.records })
-      notify(`Loaded existing session for ${teamName(id)} — ${forDate} (recorded by ${existing.coach})`, 'info')
-      return
-    }
-    const init: Record<string, Status> = {}
-    allStudents.filter(s => s.team_id === id).forEach(s => { init[s.id] = 'present' })
-    setStatusMap(init)
+  // The sheet for the chosen team and day: the saved session if there is one,
+  // with any changes made since on top. Derived on every render, so it also
+  // fills in when the saved sessions finish loading after the team was picked.
+  const sheetKey = `${teamId}__${date}`
+  const savedSheet = useMemo(
+    () => (teamId && date ? allSessions.find(s => s.team_id === teamId && s.date === date) : undefined),
+    [allSessions, teamId, date]
+  )
+  const statusMap: Record<string, Status> = useMemo(() => {
+    // Only students on the team now; a student with nothing saved counts as present.
+    const map: Record<string, Status> = {}
+    const changed = edits.key === sheetKey ? edits.map : {}
+    for (const s of teamStudents) map[s.id] = changed[s.id] ?? savedSheet?.records[s.id] ?? 'present'
+    return map
+  }, [teamStudents, savedSheet, edits, sheetKey])
+  const unsaved = edits.key === sheetKey && Object.keys(edits.map).length > 0
+
+  function setStatus(studentId: string, status: Status) {
+    setEdits(e => ({ key: sheetKey, map: { ...(e.key === sheetKey ? e.map : {}), [studentId]: status } }))
   }
 
   function selectTeam(id: string) {
     setTeamId(id)
-    loadOrInitStatusMap(id, date)
   }
 
   function changeDate(newDate: string) {
     setDate(newDate)
-    if (teamId) loadOrInitStatusMap(teamId, newDate)
   }
 
   // ── Stats (last 30 days) ─────────────────────────────────────────────────
@@ -319,7 +327,7 @@ export default function AttendancePage() {
       }
       setAllSessions(list => [newSession, ...list.filter(s => !(s.date === date && s.team_id === teamId))]
         .sort((a, b) => b.date.localeCompare(a.date)))
-      setStatusMap(records)
+      setEdits({ key: '', map: {} })
       notify(`Attendance saved for ${teamName(teamId)} — ${date}`, 'success')
       setReloadKey(k => k + 1)
     } catch (err) {
@@ -447,7 +455,7 @@ export default function AttendancePage() {
                           key={s}
                           status={s}
                           active={current === s}
-                          onClick={() => setStatusMap(p => ({ ...p, [student.id]: s }))}
+                          onClick={() => setStatus(student.id, s)}
                         />
                       ))}
                     </div>
@@ -461,7 +469,14 @@ export default function AttendancePage() {
               display: 'flex', alignItems: 'center', justifyContent: 'space-between',
               marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 12,
             }}>
-              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ color: unsaved ? '#f59e0b' : 'var(--text-muted)', fontSize: 12, width: '100%' }}>
+                  {unsaved
+                    ? 'Unsaved changes'
+                    : savedSheet
+                      ? `Saved by ${savedSheet.coach} at ${new Date(savedSheet.saved_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                      : 'Not saved yet for this day'}
+                </span>
                 {(['present', 'late', 'absent'] as Status[]).map(s => {
                   const count = Object.values(statusMap).filter(v => v === s).length
                   const cfg   = STATUS[s]
