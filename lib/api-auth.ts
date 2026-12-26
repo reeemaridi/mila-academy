@@ -1,8 +1,9 @@
 import 'server-only'
 import { cache } from 'react'
 import { cookies } from 'next/headers'
-import { SESSION_COOKIE, SESSION_MAX_AGE, signSession, verifySession, type Role } from '@/lib/session-token'
+import { SESSION_COOKIE, SESSION_MAX_AGE, ADMIN_SESSION_MAX_AGE, signSession, verifySession, type Role } from '@/lib/session-token'
 import { findUserById, type UserRecord } from '@/lib/server/users'
+import { getSupabaseAdmin } from '@/lib/supabase-admin'
 
 // The single place the server decides who is making a request. Every API
 // route goes through getSession(), so replacing this login system later (e.g.
@@ -32,7 +33,15 @@ const userCache = new Map<string, { user: UserRecord | null; at: number }>()
 async function cachedUser(id: string, ver: number): Promise<UserRecord | null> {
   const hit = userCache.get(id)
   if (hit && Date.now() - hit.at < USER_CACHE_MS && hit.user && hit.user.session_version === ver) return hit.user
-  const user = await findUserById(id)
+  let user = await findUserById(id)
+  // A family login belongs to its student: once the student is archived (left
+  // the academy) the parent and student sign-ins stop working, and work again
+  // if the student is restored. Nothing is changed on the account itself.
+  if (user && (user.role === 'parent' || user.role === 'student') && user.student_id) {
+    const { data, error } = await getSupabaseAdmin().from('students').select('archived_at').eq('id', user.student_id).maybeSingle()
+    if (error) throw error
+    if (!data || data.archived_at) user = null
+  }
   userCache.set(id, { user, at: Date.now() })
   if (userCache.size > 500) userCache.clear()
   return user
@@ -88,11 +97,12 @@ export async function isAdminRequest(): Promise<boolean> {
 
 /** Issue (or re-issue) the session cookie for a user. Route handlers only. */
 export async function setSessionCookie(user: Pick<UserRecord, 'id' | 'role' | 'session_version' | 'must_change_password'>): Promise<void> {
+  const maxAge = user.role === 'admin' ? ADMIN_SESSION_MAX_AGE : SESSION_MAX_AGE
   const token = await signSession({
     uid: user.id,
     role: user.role,
     ver: user.session_version,
-    exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
+    exp: Math.floor(Date.now() / 1000) + maxAge,
     ...(user.must_change_password ? { mcp: true } : {}),
   })
   const store = await cookies()
@@ -101,7 +111,7 @@ export async function setSessionCookie(user: Pick<UserRecord, 'id' | 'role' | 's
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
-    maxAge: SESSION_MAX_AGE,
+    maxAge,
   })
 }
 

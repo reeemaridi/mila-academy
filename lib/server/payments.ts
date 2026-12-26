@@ -56,7 +56,9 @@ export interface PaymentAccess { view: boolean; edit: boolean }
  *  - admin: view and edit everything.
  *  - coach an administrator allowed (can_view_payments): view and edit, for
  *    students in their own teams.
- *  - parent / student: view their own record only.
+ *  - parent: view their own child's record only.
+ *  - student logins (the child): no access; fees are between the family
+ *    and the academy.
  */
 export async function paymentAccess(session: ApiSession, studentId: string): Promise<PaymentAccess> {
   if (session.role === 'admin') return { view: true, edit: true }
@@ -68,7 +70,7 @@ export async function paymentAccess(session: ApiSession, studentId: string): Pro
     return { view: ok, edit: ok }
   }
 
-  if ((session.role === 'parent' || session.role === 'student') && session.studentId === studentId) {
+  if (session.role === 'parent' && session.studentId === studentId) {
     return { view: true, edit: false }
   }
   return { view: false, edit: false }

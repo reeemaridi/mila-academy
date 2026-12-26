@@ -2,14 +2,16 @@ import 'server-only'
 
 // Sends one plain-text email through Resend (https://resend.com, free tier).
 // Needs RESEND_API_KEY and MAIL_FROM (e.g. "Mila Academy <no-reply@yourdomain.com>").
-// Without them nothing is sent: the message is printed to the server log
-// instead, so password reset can still be tried locally.
+// Without them nothing is sent. In local development the message is printed
+// to the terminal so password reset can be tried; in production only a note
+// is logged, never the message, because it holds a working reset link.
 
 export async function sendMail(to: string, subject: string, text: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY
   const from = process.env.MAIL_FROM
   if (!apiKey || !from) {
-    console.warn(`[mailer] RESEND_API_KEY / MAIL_FROM not set — email NOT sent.\nTo: ${to}\nSubject: ${subject}\n${text}`)
+    if (process.env.NODE_ENV === 'production') console.warn('[mailer] RESEND_API_KEY / MAIL_FROM not set — email NOT sent.')
+    else console.warn(`[mailer] RESEND_API_KEY / MAIL_FROM not set — email NOT sent.\nTo: ${to}\nSubject: ${subject}\n${text}`)
     return false
   }
   try {

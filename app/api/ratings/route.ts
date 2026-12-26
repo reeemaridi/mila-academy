@@ -41,9 +41,12 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query
   if (error) return dbError('ratings.list', error)
+  // Rating notes are for staff: a session note is saved on every player rated
+  // that day, so it could describe someone else's child. Families get the scores.
+  const family = session.role === 'parent' || session.role === 'student'
   const rows = (data ?? []).map(r => {
-    const { students: _s, ...row } = r as Record<string, unknown>
-    return row
+    const { students: _s, notes, ...row } = r as Record<string, unknown>
+    return family ? { ...row, notes: '' } : { ...row, notes }
   })
   return NextResponse.json({ data: rows })
 }

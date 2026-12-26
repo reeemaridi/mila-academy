@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server'
-import { isAdminRequest } from '@/lib/api-auth'
+import { NextRequest, NextResponse } from 'next/server'
+import { getSession } from '@/lib/api-auth'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
-import { dbError, unauthorized } from '@/lib/api-fields'
+import { dbError, unauthorized, readJson } from '@/lib/api-fields'
 import { hashPassword } from '@/lib/server/passwords'
 import { temporaryPassword } from '../validate'
 
@@ -23,8 +23,14 @@ type Sheet = {
   note: string
 }
 
-export async function POST() {
-  if (!(await isAdminRequest())) return unauthorized()
+// New temporary passwords are only made when the request says so in words
+// ({ "reset": true }); without it the sheet lists everyone and changes nothing.
+// Every reset is logged with the administrator who asked for it.
+export async function POST(req: NextRequest) {
+  const session = await getSession()
+  if (!session || session.role !== 'admin') return unauthorized()
+  const body = await readJson(req)
+  const doReset = body?.reset === true
 
   const db = getSupabaseAdmin()
   const [usersRes, studentsRes, coachesRes, teamsRes] = await Promise.all([
@@ -53,7 +59,7 @@ export async function POST() {
       linked = u.student_id ? students.get(u.student_id) ?? '' : ''
     }
 
-    if (u.must_change_password && !u.disabled) {
+    if (doReset && u.must_change_password && !u.disabled) {
       const password = temporaryPassword()
       const { error } = await db.from('app_users').update({
         password_hash: await hashPassword(password),
@@ -66,11 +72,15 @@ export async function POST() {
     } else {
       rows.push({
         name: u.name, role: u.role, email: u.email, linked,
-        password: u.disabled ? '' : '(chosen by the user)',
-        note: u.disabled ? 'Account disabled' : 'Already set their own password: use "Forgot password" if they lost it',
+        password: u.disabled ? '' : u.must_change_password ? '(temporary, not shown)' : '(chosen by the user)',
+        note: u.disabled ? 'Account disabled'
+          : u.must_change_password ? 'Has not signed in yet: reset their password from the Users page to get a new temporary one'
+          : 'Already set their own password: use "Forgot password" if they lost it',
       })
     }
   }
+
+  if (reset.length) console.info(`[credentials] ${session.user.email} reset ${reset.length} temporary passwords`)
 
   // People with no sign-in yet.
   const haveEmail = new Set((usersRes.data ?? []).map(u => String(u.email).toLowerCase()))

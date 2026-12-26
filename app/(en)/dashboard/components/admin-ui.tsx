@@ -313,7 +313,7 @@ export function ImageField({
         </div>
         <input
           ref={fileRef} type="file" hidden
-          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+          accept="image/png,image/jpeg,image/webp,image/gif"
           onChange={e => onFile(e.target.files?.[0])}
         />
       </div>

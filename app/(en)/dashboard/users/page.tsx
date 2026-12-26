@@ -321,8 +321,9 @@ export default function UsersAdminPage() {
   async function downloadSignInSheet() {
     if (!confirmAction('Download the sign-in sheet?\n\nEvery account that has not yet chosen its own password gets a NEW temporary password (the one shown when it was created stops working). Accounts that already chose a password are listed but not changed.\n\nThe file contains passwords: share it privately and delete it afterwards.')) return
     try {
-      const { rows, resetCount } = await api<{ rows: { name: string; role: string; email: string; linked: string; password: string; note: string }[]; resetCount: number }>('/api/admin/users/credentials', { method: 'POST' })
-      const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`
+      const { rows, resetCount } = await api<{ rows: { name: string; role: string; email: string; linked: string; password: string; note: string }[]; resetCount: number }>('/api/admin/users/credentials', { method: 'POST', json: { reset: true } })
+      // A cell starting with = + - or @ would run as a formula in Excel.
+      const esc = (v: string) => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"` }
       const head = ['Name', 'Role', 'Email (sign-in)', 'Student / teams', 'Password', 'Note']
       const lines = [head, ...rows.map(r => [r.name, r.role, r.email, r.linked, r.password, r.note])].map(r => r.map(esc).join(','))
       const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })

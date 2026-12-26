@@ -14,7 +14,8 @@ const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg':    'jpg',
   'image/webp':    'webp',
   'image/gif':     'gif',
-  'image/svg+xml': 'svg',
+  // SVG is not accepted: an SVG file can carry a script that runs when the
+  // file is opened from storage.
 }
 
 const FOLDERS = ['content', 'programs'] as const
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
   }
 
   const ext = EXT_BY_TYPE[file.type]
-  if (!ext) return badRequest('Unsupported file type — use PNG, JPG, WEBP, GIF or SVG')
+  if (!ext) return badRequest('Unsupported file type — use PNG, JPG, WEBP or GIF')
   if (file.size === 0) return badRequest('File is empty')
   if (file.size > MAX_SIZE) return badRequest('File too large (max 5MB)')
 

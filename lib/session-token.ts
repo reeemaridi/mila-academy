@@ -11,6 +11,8 @@
 
 export const SESSION_COOKIE = 'mila_session'
 export const SESSION_MAX_AGE = 7 * 24 * 60 * 60 // seconds
+/** Administrators can reach everything, so their sign-in lasts a day, not a week. */
+export const ADMIN_SESSION_MAX_AGE = 24 * 60 * 60
 
 export type Role = 'admin' | 'coach' | 'parent' | 'student'
 
@@ -51,6 +53,7 @@ function fromB64url(s: string): Uint8Array {
 function secret(): string | null {
   const explicit = process.env.SESSION_SECRET
   if (explicit && explicit.length >= 32) return explicit
+  if (explicit) console.error('[session] SESSION_SECRET is shorter than 32 characters and is ignored; using a key derived from SUPABASE_SECRET_KEY instead.')
   const db = process.env.SUPABASE_SECRET_KEY
   if (db && !/^sb_secret_x+$/.test(db)) return `mila-session:${db}`
   return null
