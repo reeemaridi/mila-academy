@@ -273,9 +273,11 @@ function LineupModal({
 }: {
   match: MatchRecord
   students: StudentRow[]
-  onSave: (lineup: string[]) => void
+  /** Left out for parents and students: they see the lineup but cannot change it. */
+  onSave?: (lineup: string[]) => void
   onClose: () => void
 }) {
+  const readOnly = !onSave
   const [formation, setFormation] = useState<FormationKey>('4-3-3')
   const teamStudents = students.filter(s => s.team_id === match.team_id)
   const slots = FORMATIONS[formation]
@@ -291,6 +293,7 @@ function LineupModal({
   const bench = teamStudents.filter(s => !inLineup.has(s.id))
 
   function addPlayer(studentId: string) {
+    if (readOnly) return
     setLineup(prev => {
       const next = [...prev]
       const empty = next.indexOf(null)
@@ -301,11 +304,12 @@ function LineupModal({
   }
 
   function removeSlot(idx: number) {
+    if (readOnly) return
     setLineup(prev => { const n = [...prev]; n[idx] = null; return n })
   }
 
   function save() {
-    onSave(lineup.filter(Boolean) as string[])
+    onSave?.(lineup.filter(Boolean) as string[])
   }
 
   return (
@@ -334,7 +338,7 @@ function LineupModal({
 
         {/* Player list */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <p style={{ ...labelStyle, marginBottom: 8 }}>SQUAD — click to place</p>
+          <p style={{ ...labelStyle, marginBottom: 8 }}>{readOnly ? 'SQUAD' : 'SQUAD — click to place'}</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: 400 }}>
             {bench.map(s => (
               <button key={s.id} onClick={() => addPlayer(s.id)} style={{
@@ -365,16 +369,16 @@ function LineupModal({
               <p style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', padding: '12px 0' }}>All players placed</p>
             )}
           </div>
-          <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '4px 0 0' }}>Click a player on the pitch to remove them</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: '4px 0 0' }}>{readOnly ? 'Set by the coach' : 'Click a player on the pitch to remove them'}</p>
         </div>
       </div>
 
-      <button onClick={save} style={{
+      {!readOnly && <button onClick={save} style={{
         marginTop: 20, width: '100%', padding: '12px 0', borderRadius: 10, fontSize: 14,
         fontWeight: 700, backgroundColor: '#16a34a', color: '#fff', border: 'none', cursor: 'pointer',
       }}>
         Save Lineup
-      </button>
+      </button>}
     </Modal>
   )
 }
@@ -480,9 +484,10 @@ function LiveMatchCard({
   match, onGoal, onOppGoal, onEnd,
 }: {
   match: MatchRecord
-  onGoal: () => void
-  onOppGoal: () => void
-  onEnd: () => void
+  /** Left out for parents and students, who only watch. */
+  onGoal?: () => void
+  onOppGoal?: () => void
+  onEnd?: () => void
 }) {
   const [elapsed, setElapsed] = useState(0)
   const ref = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -519,12 +524,12 @@ function LiveMatchCard({
             backgroundColor: '#111', border: '0.5px solid #2a2a2a', borderRadius: 8,
             color: '#f5c518', fontSize: 16, fontWeight: 800, padding: '6px 14px', fontVariantNumeric: 'tabular-nums',
           }}>{fmtElapsed(elapsed)}</span>
-          <button onClick={onEnd} style={{
+          {onEnd && <button onClick={onEnd} style={{
             backgroundColor: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)',
             color: '#ef4444', fontSize: 12, fontWeight: 700, padding: '6px 14px', borderRadius: 8, cursor: 'pointer',
           }}>
             End Match
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -536,11 +541,11 @@ function LiveMatchCard({
             {match.team_name}
           </p>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            <button onClick={onGoal} style={{
+            {onGoal && <button onClick={onGoal} style={{
               width: 40, height: 40, borderRadius: '50%', fontSize: 22, lineHeight: 1,
               backgroundColor: 'rgba(22,163,74,0.15)', border: '1.5px solid rgba(22,163,74,0.4)',
               color: '#16a34a', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>+</button>
+            }}>+</button>}
             <span style={{ color: '#fff', fontSize: 56, fontWeight: 900, fontVariantNumeric: 'tabular-nums', letterSpacing: '-2px', lineHeight: 1 }}>
               {match.score_us}
             </span>
@@ -559,11 +564,11 @@ function LiveMatchCard({
             <span style={{ color: '#fff', fontSize: 56, fontWeight: 900, fontVariantNumeric: 'tabular-nums', letterSpacing: '-2px', lineHeight: 1 }}>
               {match.score_them}
             </span>
-            <button onClick={onOppGoal} style={{
+            {onOppGoal && <button onClick={onOppGoal} style={{
               width: 40, height: 40, borderRadius: '50%', fontSize: 22, lineHeight: 1,
               backgroundColor: 'rgba(239,68,68,0.1)', border: '1.5px solid rgba(239,68,68,0.3)',
               color: '#ef4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>+</button>
+            }}>+</button>}
           </div>
         </div>
       </div>
@@ -600,7 +605,7 @@ function LiveMatchCard({
 
 function UpcomingCard({
   match, onViewLineup, onGoLive, onDelete,
-}: { match: MatchRecord; onViewLineup: () => void; onGoLive: () => void; onDelete?: () => void }) {
+}: { match: MatchRecord; onViewLineup: () => void; onGoLive?: () => void; onDelete?: () => void }) {
   const days = daysUntil(match.date)
   const acColor = academyColor(match.team_id)
 
@@ -662,13 +667,13 @@ function UpcomingCard({
             }}>
               <IconUsers size={13} /> Lineup {match.lineup.length > 0 ? `(${match.lineup.length})` : ''}
             </button>
-            <button onClick={onGoLive} style={{
+            {onGoLive && <button onClick={onGoLive} style={{
               display: 'flex', alignItems: 'center', gap: 6,
               backgroundColor: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)',
               borderRadius: 8, color: '#ef4444', fontSize: 12, fontWeight: 700, padding: '8px 14px', cursor: 'pointer',
             }}>
               ● Go Live
-            </button>
+            </button>}
             {onDelete && (
               <button onClick={onDelete} title="Delete this match" aria-label="Delete match" style={{
                 backgroundColor: 'transparent', border: '0.5px solid var(--border)', borderRadius: 8,
@@ -1066,9 +1071,9 @@ export default function MatchesPage() {
           {liveMatch && (
             <LiveMatchCard
               match={liveMatch}
-              onGoal={() => handleGoal(true)}
-              onOppGoal={() => handleGoal(false)}
-              onEnd={() => setEndMatch(liveMatch)}
+              onGoal={canDelete ? () => handleGoal(true) : undefined}
+              onOppGoal={canDelete ? () => handleGoal(false) : undefined}
+              onEnd={canDelete ? () => setEndMatch(liveMatch) : undefined}
             />
           )}
 
@@ -1091,7 +1096,7 @@ export default function MatchesPage() {
                 key={m.id}
                 match={m}
                 onViewLineup={() => setLineupMatch(m)}
-                onGoLive={() => goLive(m)}
+                onGoLive={canDelete ? () => goLive(m) : undefined}
                 onDelete={canDelete ? () => removeMatch(m) : undefined}
               />
             ))}
@@ -1140,7 +1145,7 @@ export default function MatchesPage() {
         <LineupModal
           match={lineupMatch}
           students={students}
-          onSave={saveLineup}
+          onSave={canDelete ? saveLineup : undefined}
           onClose={closeLineup}
         />
       )}
