@@ -39,10 +39,16 @@ export async function coachTeamIds(session: ApiSession): Promise<string[]> {
     .maybeSingle()
   // Matched by email; failing that, by the exact name an administrator gave
   // both the sign-in and the coach profile (some profiles carry a different
-  // email from the one the coach signs in with).
+  // email from the one the coach signs in with). The name is only trusted when
+  // exactly one active profile carries it: two coaches with the same name get
+  // no access by name rather than each other's teams.
   let { data } = await lookup('email', email)
   const name = session.user.name?.trim()
-  if (!data && name) ({ data } = await lookup('name', name))
+  if (!data && name) {
+    const { data: byName } = await getSupabaseAdmin().from('coaches')
+      .select('team_ids, archived_at').ilike('name', escape(name)).is('archived_at', null).limit(2)
+    if (byName?.length === 1) data = byName[0]
+  }
   let ids: string[]
   if (data) ids = data.archived_at ? [] : ((data.team_ids as string[] | null) ?? [])
   else ids = session.teamId ? [session.teamId] : []

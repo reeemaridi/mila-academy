@@ -3,12 +3,39 @@ import type { NextRequest } from 'next/server'
 import { SESSION_COOKIE, verifySession } from '@/lib/session-token'
 
 const PUBLIC_PATHS = ['/dashboard/login', '/dashboard/forgot-password', '/dashboard/reset-password']
+// API routes that need a signed-in session before they are even reached.
+const PROTECTED_API = ['/api/admin', '/api/documents', '/api/attendance', '/api/ratings', '/api/matches']
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/**
+ * A change (POST, PATCH, DELETE…) must come from this site's own pages. The
+ * session cookie is already SameSite=Lax, which stops most cross-site
+ * requests; this is the second lock: browsers say where a request came from
+ * (Sec-Fetch-Site, or Origin), and anything from another site is refused.
+ */
+function crossSite(request: NextRequest): boolean {
+  if (SAFE_METHODS.has(request.method)) return false
+  const site = request.headers.get('sec-fetch-site')
+  if (site) return site !== 'same-origin' && site !== 'none'
+  const origin = request.headers.get('origin')
+  if (!origin) return false
+  try { return new URL(origin).host !== request.nextUrl.host } catch { return true }
+}
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Always allow the login page through
+  if (pathname.startsWith('/api/') && crossSite(request)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  // Always allow the login page through, and the API routes that check
+  // sign-in themselves (sign-in, password reset, the public enquiry form).
   if (PUBLIC_PATHS.includes(pathname)) return NextResponse.next()
+  if (pathname.startsWith('/api/') && !PROTECTED_API.some(p => pathname === p || pathname.startsWith(`${p}/`))) {
+    return NextResponse.next()
+  }
 
   // A validly signed, unexpired session cookie (issued by /api/auth/login).
   // This is a cheap first gate with no database call; each API route still
@@ -34,5 +61,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/api/admin/:path*', '/api/documents/:path*', '/api/documents', '/api/attendance', '/api/ratings', '/api/matches', '/api/matches/:path*'],
+  matcher: ['/dashboard/:path*', '/api/:path*'],
 }

@@ -1,7 +1,6 @@
 'use client'
 import { useState } from 'react'
 import { IconMapPin, IconPhone, IconMail, IconClock } from '@tabler/icons-react'
-import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import type { SiteContent } from '@/lib/content-schema'
 import { useLang } from './LangProvider'
 import { ui, isRtl } from '@/lib/i18n'
@@ -142,6 +141,8 @@ export default function Contact({ content }: { content: SiteContent }) {
     { href: settings.youtube_url,   icon: <YtSvg />, label: 'YouTube'   },
   ].filter(s => s.href && s.href !== '#')
   const [form, setForm] = useState({ name: '', email: '', phone: '', age: '', academy: '', message: '' })
+  // Hidden from people; bots that fill every field fill this one too.
+  const [website, setWebsite] = useState('')
   const [status, setStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
 
   const set = (k: keyof typeof form) => (v: string) => setForm(p => ({ ...p, [k]: v }))
@@ -150,21 +151,27 @@ export default function Contact({ content }: { content: SiteContent }) {
     e.preventDefault()
     setStatus('loading')
 
-    if (!isSupabaseConfigured) {
-      setStatus('error')
-      return
-    }
+    // Sent through the site's own server, which checks the fields and limits
+    // how often one visitor can send (app/api/inquiry/route.ts).
+    let ok = false
+    try {
+      const res = await fetch('/api/inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name,
+          email: form.email,
+          phone: form.phone,
+          child_age: form.age ? Number(form.age) : null,
+          academy: form.academy,
+          message: form.message,
+          website,
+        }),
+      })
+      ok = res.ok
+    } catch { /* offline: shown as an error below */ }
 
-    const { error } = await supabase.from('enrollment_inquiries').insert({
-      name: form.name,
-      email: form.email,
-      phone: form.phone,
-      child_age: form.age ? Number(form.age) : null,
-      academy: form.academy,
-      message: form.message || null,
-    })
-
-    if (error) {
+    if (!ok) {
       setStatus('error')
       return
     }
@@ -194,6 +201,11 @@ export default function Contact({ content }: { content: SiteContent }) {
           </h2>
 
           <form onSubmit={handleSubmit}>
+            <input
+              type="text" name="website" value={website} onChange={e => setWebsite(e.target.value)}
+              tabIndex={-1} autoComplete="off" aria-hidden="true"
+              style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, opacity: 0 }}
+            />
             <FloatingField label={t.full_name}    name="name" autoComplete="name" value={form.name}    onChange={set('name')}  required />
             <FloatingField label={t.email}        type="email" name="email" autoComplete="email" value={form.email}   onChange={set('email')} required />
             <FloatingField label={t.phone}        type="tel"   name="phone" autoComplete="tel" value={form.phone}   onChange={set('phone')} />
